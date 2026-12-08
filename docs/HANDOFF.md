@@ -2,10 +2,10 @@
 
 ## 当前状态
 
-- 成员：pdker1；角色：F；当前步骤：F01（最小原生插件入口）。
+- 成员：pdker1；角色：F；当前步骤：F02（模型角色配置与任务计划预览）。
 - 目标仓库：`pdker1/dsh-multimodel-supervisor`，目标分支 `main`。成员已明确将项目由初始团队仓库改为个人新仓库；原仓库与 SVG 项目只读。
-- 已完成：F01 实现、真实 SDK 冒烟测试和打包清单验证；[PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1) 已创建并核实。
-- 下一步：F02 模型角色配置及任务输入校验；仅在 F01 PR 成功后开始，并遵守 20 分钟间隔。
+- 已完成：F01 已通过测试并创建 [PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)；F02 实现和回归已通过，PR 等待 20 分钟间隔。
+- 下一步：核实 F02 远端分支和 PR 时间后创建 F02 PR；真实子智能体执行（F03）只能在 F02 PR 成功后开始。
 
 ## F01 — 原生插件入口与最小调用
 
@@ -70,3 +70,48 @@ F01 的目标是锁定真实 SDK 版本并完成能被 DSH 注册、调用和卸
 - SDK 开发预览版，仅支持已验证的精确目标版本；完整宿主进程与模型调用未执行。
 - 组长复核入口 `src/index.js` 的 `apply`、`test/native-smoke.test.js`；本阶段可独立验收、无外部接口。
 - F02 起建立模型角色配置与任务输入校验，后续分开实现执行、审查、返工与取消、并行、智能路由、成本、UI、演示。前一步未合并时按依赖分支逐级衔接，最终目标仍为 main。
+
+## F02 — 模型角色配置和预览
+
+### Git 与范围
+
+- 分支：`p2/f/02-model-plan`；暂定 base：`p2/f/01-native-entry`；最终目标：`main`。
+- 基线 SHA：`7d2446b4100b7f31cce48fe2052baf93a4607c85`；基线是在 F01 PR 成功后回读的实际远端提交，已将真实远端 Git 对象导入本地。
+- 实现 SHA（GitHub）：`a49114fb9dc38bf8d256d7702d1848747d4f1927`。
+- 本地实现 SHA：`4dfc22abea2f3c7fa1e097ab7323ff138fc752b1`；实现树 `10626c93be776bc3f13eee4a3cc6a73b389c4a22` 与 GitHub 一致。
+- 依赖：[F01 PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)，当前仍 open。若父 PR 已合并，创建 F02 PR 前核实 base 是否可改回 main，并确认差异仅含 F02。
+- 改动文件：`src/plan.js`、`src/index.js`、`examples/model-roles.patch.yml`、`test/plan.test.js`、`package.json`、`package-lock.json`、`README.md`、`docs/HANDOFF.md`。
+
+### 功能与验收
+
+- 通过实际 Schemastery 配置验证设定 Lead、多个 Worker 与可选 Reviewer；缺省 Reviewer 使用 Lead 路由。每个 Worker 具有唯一别名、完整 provider/model 且不能与 Lead/Reviewer 使用相同路由。
+- `multimodel_status` 输出已配置角色与任务上限，`ready` 仅表示配置完整；未检查 API 可用性或模型强度。
+- `multimodel_plan` 接收 goal、acceptance、tasks（title/instruction/scope/criteria/worker），根据用户配置解析 Worker 别名，生成顺序任务预览（`status: "preview"`）。
+- 配置及计划校验拒绝空字段、不完整路由、重复别名、不在配置内的 Worker、超限任务和单字段长度超限；中文换行、代码块及重复预览结果保持一致。
+- 预览无模型调用、文件写入、上传或执行。真实子智能体运行、审核门禁、返工、并行、智能路由、成本与 UI 均留待对应步骤。
+
+示例：合并 `examples/model-roles.patch.yml` 到 profile 的 patch，替换示例中的真实模型 ID。调用 `multimodel_status`，再按 README JSON 示例调用 `multimodel_plan`。F01 的 ping 工具仍可使用。
+
+### 测试
+
+环境沿用 F01（Node.js v24.23.0、DSH SDK 0.2.2-rc.5）；新增直接依赖 `@deepseek-ai/schemastery ~3.19.0`，锁文件同步。
+
+| 检查 | 真实命令 | 结果 |
+| --- | --- | --- |
+| 锁文件更新 | `npm install --package-lock-only --ignore-scripts --no-audit --no-fund --offline` | 通过 |
+| 语法 | Node 24 `--check src/index.js`、`--check src/plan.js` | 通过 |
+| 单测与实际 SDK 回归 | Node 24 `--test` | **6 项通过、0 失败**：F01 回归 1 项 + F02 5 项，含真实原生执行器的未配置/已配置状态、预览以及无效输入 |
+| 打包清单 | `npm pack --dry-run --ignore-scripts --json` | 通过，6 项文件，含角色配置示例与 plan.js |
+| Git 暂存检查 | `git diff --cached --check` | 通过 |
+| 完整 DSH GUI / 模型 API | 未执行 | 本步不触发模型，待 F03 与最终演示 |
+
+AI 建议：采用纯计划验证与实际 SDK 工具封装分离，避免先做后续执行；使用明确占位模型 ID 避免猜测。实际检查 SDK 参数/输出 schema 并验证成功，涵盖非法输入。待本人确认：阅读文件差异，在 Node 24 下运行 `npm ci; npm test`，确认预览不执行工作。
+
+### PR 时间与续接
+
+- 上一 PR：[PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)，真实创建时间 2026-12-08T11:40:20Z（北京时间 19:40:20）。
+- F02 最早新 PR 时间：2026-12-08T12:00:20Z（北京时间 20:00:20）；创建前再次核实本人在相关仓库的全部状态 PR，发现更新记录则重新计时。
+- 本次 PR URL：待回填（尚未创建，不提前创建 Draft）。
+- 本次 GitHub createdAt：待回填。
+- 下一步：在允许时间后核实分支 head 与 PR 不重复，创建 F02 PR，回读真实编号/时间/base/head/Files changed，将链接和时间回填到本分支，再开始 F03。若前置 PR 已合并，按顺序调整 base。
+- 风险：模型可用性、强弱与权限尚未验证；实际工作调度必须在 F03 通过真实 SDK 接线后实现。组长复核 `src/plan.js` 中 `normalizeConfig`、`preparePlan` 与 `src/index.js` 工具配置。
