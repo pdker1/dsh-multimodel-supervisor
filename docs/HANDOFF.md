@@ -2,10 +2,10 @@
 
 ## 当前状态
 
-- 成员：pdker1；角色：F；当前步骤：F04a（独立审核与证据门禁）。
+- 成员：pdker1；角色：F；当前步骤：F04b（有上限返工、取消、异常与隐私边界，已完成实现及测试，等待 PR 时间门禁）。
 - 目标仓库：`pdker1/dsh-multimodel-supervisor`，目标分支 `main`。成员已明确将项目由初始团队仓库改为个人新仓库；原仓库与 SVG 项目只读。
-- 已完成：F01 [PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)、F02 [PR #2](https://github.com/pdker1/dsh-multimodel-supervisor/pull/2)、F03 [PR #3](https://github.com/pdker1/dsh-multimodel-supervisor/pull/3)、F04a [PR #4](https://github.com/pdker1/dsh-multimodel-supervisor/pull/4) 已创建并核实；F04a 通过 15 项测试。
-- 下一步：F04b 自动返工与取消、异常及隐私边界，遵守 F04a PR 真实创建时间和新 PR 间隔。
+- 已完成：F01 [PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)、F02 [PR #2](https://github.com/pdker1/dsh-multimodel-supervisor/pull/2)、F03 [PR #3](https://github.com/pdker1/dsh-multimodel-supervisor/pull/3)、F04a [PR #4](https://github.com/pdker1/dsh-multimodel-supervisor/pull/4) 已创建并核实；F04b 通过 23 项测试。
+- 下一步：在北京时间 2026-12-08 21:08:56 之后重新核实各相关仓库最新真实 PR、账号、20 分钟间隔及分支状态，创建 F04b PR；核实成功并填写 PR 记录后才进入 F05a。
 
 ## F01 — 原生插件入口与最小调用
 
@@ -210,3 +210,42 @@ AI 检查与修正：选择独立原生 spawn 审核而非让 Worker 自评，�
 - 下一次最早新 PR 时间：2026-12-08T13:08:56Z（北京时间 21:08:56）。
 - 待复核：`src/review.js` 的 `normalizeReview` / 审核提示，`src/execution.js` 的 `reviewCandidate` / `executePlan` / 预检。Reviewer 的只审查不修改要求属于提示，不是新的硬性只读沙箱；原生 DSH 权限仍生效。审核证据属于模型提交的判断，不能保证绝对正确。保留未通过的工作区状态供 Lead 检查。
 - F04a PR 核实成功后继续 F04b 自动返工、完整取消异常策略和隐私边界。
+
+## F04b — 有限返工与失败边界
+
+### Git 与范围
+
+- 分支：`p2/f/04b-bounded-revision`；暂定 base：`p2/f/04a-independent-review`；最终目标：`main`。
+- 基线 SHA：`d126995e3e73f5b0ae6b3cd8c0f9d2adcdfd8378`；F04a PR #4 核实 open，以上为真实远端头提交。
+- 实现 SHA（GitHub）：`f869f4bfa1bdb8e6908dc2ccb19358684291f620`。
+- 本地实现 SHA：`21d8ad22628a5d8e5f7f9f279b529b0b1c282d50`；实现树 `a8f6da5d346fdca71d816b32f87540b56eba66e4` 与 GitHub 完全一致。
+- 依赖：[F04a PR #4](https://github.com/pdker1/dsh-multimodel-supervisor/pull/4)，父 PR 合并后核对差异及目标。
+- 文件：`src/execution.js`、`src/review.js`、`src/index.js`、`src/plan.js`、`src/privacy.js`、`test/execution.test.js`、`test/plan.test.js`、`examples/model-roles.patch.yml`、`package.json`、`README.md`、`docs/HANDOFF.md`。
+
+### 功能与失败边界
+
+- 配置 `maxRevisions` 为每项任务的额外返工次数，缺省 2、有效范围 0–5。首次执行不计入返工次数；0 禁用返工，Lead 不能通过工具入参修改配置额度。
+- 仅结构合法且含待修复问题的 revise 结论触发新的同路由 Worker；传递原始任务范围、前一轮候选报告、独立审查意见，并要求只修复原范围内的问题。新的 Reviewer 复核候选产物以及上一轮缺陷，不采用 Worker 自审。
+- 每项 `attempts` 保留各轮会话、报告、审核意见、状态与失败原因；任务顶层保留末轮结果。有效通过的任务才允许交接后续任务，最终整体验收仍必须通过。整体验收失败由 Lead 处理，不自动扩大返工范围。
+- 任何 blocked、无效或缺失报告、权限/路由异常、超限、清理失败及疑似凭据数据都不能继续自动执行。额度耗尽返回 `needs_lead`，不安排后续任务。
+- 取消通过 AbortSignal 传递到原生 spawn；对已取得 activation 的等待使用取消竞争，并保证移除监听、释放句柄及释放完毕后再次检查取消。若原生创建或释放阻塞，无法由插件保证即时强制停止；对已有文件更改不自动回滚。
+- 校验插件管理的任务、配置、结构化审核和执行报告，拦截常见凭据格式并禁止进一步转发/回显，模型异常使用通用原因。无独立网络接口，沿用用户授权的原生 DSH 路由。此检测非完备 DLP，不能扫描文件、原始 DSH 会话或清除已经发送给模型的数据。返工范围及 reviewer 只读要求是提示约束，非新的硬权限边界。
+
+### 测试与证据
+
+| 检查 | 真实命令 | 结果 |
+| --- | --- | --- |
+| 语法 | Node v24.23.0 对 src 下 5 个 JS 文件执行 `--check` | 通过 |
+| 全量回归及返工边界 | Node 24 `--test` | **23 项通过、0 失败**。覆盖同 Worker 重新执行、新 Reviewer、次数上限 0/1/2/5、blocked/非法审核不重试、凭据拦截、取消未完成模型结果、清理失败、授权撤销、预检异常脱敏 |
+| 实际 SDK canonical schema | 原生 SDK 测试 `validateJsonSchemaValue` | 包含返工与独立复审记录的结果通过 |
+| 打包 | `npm pack --dry-run --ignore-scripts --json` | 通过，9 项文件，含 privacy.js；未实际发布 |
+| Git 暂存检查 | `git diff --cached --check` | 通过 |
+| 实际 DSH 客户端与模型 API | 未执行 | 真实 SDK 结合可控原生子智能体/模型测试替身；未进行真实 LLM 调用或实际文件维修演示 |
+
+AI 检查：采用明确的有限状态转换，避免把任何模型错误都解释成可重试；增加取消竞争、清理边界及原生授权再检查测试。待本人确认：核对 `src/execution.js` 与 `src/privacy.js` 实现、以 Node 24 运行全部测试、最终使用授权真实小模型和大模型演示至少一轮实际返工并亲自核查证据。
+
+### PR 时间与续接
+
+- 上一 PR [#4](https://github.com/pdker1/dsh-multimodel-supervisor/pull/4) 的真实创建时间为 2026-12-08T12:48:56Z（北京时间 20:48:56）。
+- F04b PR 最早时间为 2026-12-08T13:08:56Z（北京时间 21:08:56）；创建前重新读取相关仓库全状态 PR 并验证最新时间、账号、base/head，避免重复或提前创建。
+- 本次 PR：尚未创建（时间门禁），已完成实现与测试；记录实际 PR URL、createdAt 和 changed files 后才开始 F05a，下一步为无冲突任务的受控并行。
