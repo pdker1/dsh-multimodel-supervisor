@@ -4,7 +4,7 @@
 
 - 成员：pdker1；角色：F；当前步骤：F01（最小原生插件入口）。
 - 目标仓库：`pdker1/dsh-multimodel-supervisor`，目标分支 `main`。成员已明确将项目由初始团队仓库改为个人新仓库；原仓库与 SVG 项目只读。
-- 已完成：F01 实现、真实 SDK 冒烟测试和打包清单验证；PR 待创建。
+- 已完成：F01 实现、真实 SDK 冒烟测试和打包清单验证；[PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1) 已创建并核实。
 - 下一步：F02 模型角色配置及任务输入校验；仅在 F01 PR 成功后开始，并遵守 20 分钟间隔。
 
 ## F01 — 原生插件入口与最小调用
@@ -60,10 +60,10 @@ F01 的目标是锁定真实 SDK 版本并完成能被 DSH 注册、调用和卸
 
 ### PR 时间与交接
 
-- 先前 PR：已查询原团队 dsh、SVG 仓库与本个人仓库的全状态 PR 列表，均为空；首次可提交（创建前再查）。
-- 本次 PR URL：待回填。
-- 本次 GitHub createdAt：待回填。
-- 下一次最早 PR 时间：待回填（本次真实 createdAt + 1200 秒；北京时间）。
+- 先前 PR：创建前已再次查询原团队 dsh、SVG 仓库与本个人仓库的全状态 PR 列表，均为空。
+- 本次 PR URL：[PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)，base `main`、head `p2/f/01-native-entry`；GitHub 回读确认 Files changed 含 `docs/HANDOFF.md`。
+- 本次 GitHub createdAt：2026-12-08T11:40:20Z（北京时间 2026-12-08 19:40:20）。
+- 下一次最早 PR 时间：2026-12-08T12:00:20Z（北京时间 2026-12-08 20:00:20）。
 
 ### 风险、集成与后续
 
