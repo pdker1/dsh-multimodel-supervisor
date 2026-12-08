@@ -1,0 +1,3 @@
+- insert:
+    - id: multimodel-supervisor
+      name: dsh-multimodel-supervisor
