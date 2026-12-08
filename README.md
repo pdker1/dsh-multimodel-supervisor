@@ -5,7 +5,7 @@ DeepSeek Harness multi-model collaboration, independent review and supervised ex
 
 目标：主模型拆解任务，小模型执行，强模型独立审查；审核拒绝后自动返工，并支持受控并行、智能模型选择、成本记录和可视化管理。
 
-**当前阶段 F03：原生子智能体执行与交接。** F01/F02 的入口工具和预览继续可用；新增 `multimodel_execute`，通过 DSH 原生 spawn 子智能体按已配置的模型路由依次工作并返回报告。独立审查尚未实现，不能把执行完毕当成验收通过。
+**当前阶段 F04a：大模型独立审核和证据门禁。** F01–F03 的入口、预览与原生执行继续可用；`multimodel_execute` 现在对每项 Worker 的产物进行独立强模型审核，并对整份计划进行最终整体验收。审核失败时停止并返回问题，自动返工属于 F04b。
 
 ### 适用版本
 
@@ -61,17 +61,20 @@ npm test
 
 ### 原生执行与任务交接
 
-1. 在 DSH 中启用原生 Subagent（spawn）并配置允许子模型选择的名单，加入所有计划使用的 Worker 路由。DSH 0.2.2-rc.5 把名单保存到新会话，因此调整后需开启新会话。
+1. 在 DSH 中启用原生 Subagent（spawn）并配置允许子模型选择的名单，加入所有实际使用的 Worker 路由以及 Reviewer 路由（若 Reviewer 默认使用 Lead，则也将 Lead 路由加入名单）。DSH 0.2.2-rc.5 把名单保存到新会话，因此调整后需开启新会话。
 2. 主会话选择配置中的 Lead 模型。使用 `multimodel_status` / `multimodel_plan` 确认角色和范围。
 3. 明确要求执行后，让主模型使用相同的 goal、acceptance、tasks 调用 `multimodel_execute`。
-4. 插件先核实根会话身份、主模型路由、会话授权中的所有 Worker、spawn 能力和可用模型配置，然后顺序启动原生子智能体。每个子智能体通过结构化输出提交实际产物、验证和未解决问题；后续任务收到前序报告。
+4. 插件先核实根会话身份、主模型路由、会话授权中的 Worker 和 Reviewer、spawn 的独立上下文能力和全部模型配置，然后顺序启动执行模型。每个 Worker 通过结构化输出提交实际产物、验证和未解决问题。
+5. 每项候选产物由单独开启的 Reviewer 会话检查。只有获得有效 `approved` 结论、提供独立证据、问题列表为空且 Worker 没有阻塞，才开始后续任务；后续任务收到已通过审核的前序报告。
+6. 全部任务通过后，额外启动一次独立 Reviewer 会话核对整体目标和跨任务问题，即使只有一个任务也会执行这一关。
 
 返回：
 
-- `status: "executed"`：子任务执行完毕并上报；**仍然需要独立审核**（`reviewRequired: true`）。
-- `status: "needs_lead"`：有未完成、阻塞或无有效报告的任务，后续任务不再启动；主模型检查部分工作并处理。
+- `status: "approved"`：每项审核及最终整体验收给出符合证据规则的通过结论（`reviewRequired: false`）。
+- `status: "needs_lead"`：工作或审核未通过、证据不足、存在阻塞或整体验收失败（`reviewRequired: true`）；停止剩余任务并将问题交回主模型。
+- 每项结果记录执行会话 `sessionId`、独立审核会话 `reviewSessionId`、结构化 `report` 与 `review`；整体审核在 `integration` 中记录。Reviewer 的 `decision` 为 approved / revise / blocked。revise 必须包含可处理的问题。F04a 不自动重试。
 
-注意：执行工具只在 `subagents`、`sessionProjections` 及 `llm` 服务可用时注册，所有调用沿用 DSH 原生权限/沙箱。任务范围和不再委派的要求通过提示传达，不能当作独立的写权限沙箱。F03 未实现强制审查或自动返工；这些是 F04 后续功能。当前测试使用真实 SDK 以及可控的模型执行测试替身，真实模型 API 端到端验证仍待最终演示。
+注意：执行工具只在 `subagents`、`sessionProjections` 及 `llm` 服务可用时注册，所有调用沿用 DSH 原生权限/沙箱。Reviewer 被明确要求检查真实产物、独立验证、仅审查不修改；这些提示不是独立的写权限沙箱，审核结论是模型判断及其提交的证据，不能保证绝对正确。当前测试使用真实 SDK 以及可控的模型执行测试替身，真实模型 API 端到端验证仍待最终演示。
 
 ### 开发步骤（后续功能各自独立验收）
 
