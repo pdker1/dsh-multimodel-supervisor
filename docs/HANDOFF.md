@@ -4,8 +4,8 @@
 
 - 成员：pdker1；角色：F；当前步骤：F04a（独立审核与证据门禁）。
 - 目标仓库：`pdker1/dsh-multimodel-supervisor`，目标分支 `main`。成员已明确将项目由初始团队仓库改为个人新仓库；原仓库与 SVG 项目只读。
-- 已完成：F01 [PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)、F02 [PR #2](https://github.com/pdker1/dsh-multimodel-supervisor/pull/2)、F03 [PR #3](https://github.com/pdker1/dsh-multimodel-supervisor/pull/3) 已创建并核实；F04a 实现及 15 项测试通过，已保存独立分支、等待 PR。
-- 下一步：达到新 PR 最早时间后创建 F04a PR；确实成功后方可开始 F04b 自动返工与取消、异常及隐私边界。
+- 已完成：F01 [PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)、F02 [PR #2](https://github.com/pdker1/dsh-multimodel-supervisor/pull/2)、F03 [PR #3](https://github.com/pdker1/dsh-multimodel-supervisor/pull/3)、F04a [PR #4](https://github.com/pdker1/dsh-multimodel-supervisor/pull/4) 已创建并核实；F04a 通过 15 项测试。
+- 下一步：F04b 自动返工与取消、异常及隐私边界，遵守 F04a PR 真实创建时间和新 PR 间隔。
 
 ## F01 — 原生插件入口与最小调用
 
@@ -205,6 +205,8 @@ AI 检查与修正：选择独立原生 spawn 审核而非让 Worker 自评，�
 
 - 上一 PR [#3](https://github.com/pdker1/dsh-multimodel-supervisor/pull/3) 真实创建时间 2026-12-08T12:26:55Z（北京时间 20:26:55）。
 - 下一条 F04a PR 最早时间 2026-12-08T12:46:55Z（北京时间 20:46:55）；创建前检查本人相关仓库最新所有状态 PR、账号与时间，防止重复或提前创建。
-- 本次 PR URL / GitHub createdAt：待回填（尚未创建，不提前开 Draft）。
+- 本次 PR URL：[PR #4](https://github.com/pdker1/dsh-multimodel-supervisor/pull/4)，base `p2/f/03-native-execution`，head `p2/f/04a-independent-review`；回读确认 Files changed 包含 `docs/HANDOFF.md`。
+- 本次 GitHub createdAt：2026-12-08T12:48:56Z（北京时间 20:48:56）。
+- 下一次最早新 PR 时间：2026-12-08T13:08:56Z（北京时间 21:08:56）。
 - 待复核：`src/review.js` 的 `normalizeReview` / 审核提示，`src/execution.js` 的 `reviewCandidate` / `executePlan` / 预检。Reviewer 的只审查不修改要求属于提示，不是新的硬性只读沙箱；原生 DSH 权限仍生效。审核证据属于模型提交的判断，不能保证绝对正确。保留未通过的工作区状态供 Lead 检查。
 - F04a PR 核实成功后继续 F04b 自动返工、完整取消异常策略和隐私边界。
