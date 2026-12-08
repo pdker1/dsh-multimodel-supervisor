@@ -1,0 +1,15 @@
+# Demo only. Copy this entry into the current DSH profile's patch.
+# Replace every provider/model placeholder with your actual configured ID.
+- id: multimodel-supervisor
+  config:
+    leadProvider: gateway-a
+    leadModel: strong-model
+    workers:
+      - id: code
+        provider: gateway-a
+        model: small-code-model
+      - id: research
+        provider: gateway-b
+        model: small-general-model
+    # Omitting reviewerProvider/reviewerModel selects the same route as lead.
+    maxTasks: 6
