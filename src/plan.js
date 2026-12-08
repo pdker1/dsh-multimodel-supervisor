@@ -3,6 +3,8 @@
  * This module is pure: a valid plan is only a preview, never an execution.
  */
 
+import { assertNoCredentials } from './privacy.js'
+
 const aliasPattern = /^[a-z][a-z0-9-]{0,31}$/
 const MAX_FIELD_CHARS = 4000
 
@@ -10,7 +12,7 @@ function text(value, field, limit = MAX_FIELD_CHARS) {
   if (typeof value !== 'string' || !value.trim() || value.length > limit) {
     throw new Error(`${field} must be non-empty text of at most ${limit} characters.`)
   }
-  return value
+  return assertNoCredentials(value)
 }
 
 function route(provider, model, label) {
@@ -23,7 +25,7 @@ function route(provider, model, label) {
   if (!p || !m || p.length > 200 || m.length > 200) {
     throw new Error(`${label} needs both a provider and model ID (each at most 200 characters).`)
   }
-  return { provider: p, model: m }
+  return assertNoCredentials({ provider: p, model: m })
 }
 
 function sameModel(a, b) {
@@ -34,10 +36,13 @@ export function normalizeConfig(input = {}) {
   const {
     leadProvider = '', leadModel = '',
     reviewerProvider = '', reviewerModel = '',
-    workers = [], maxTasks = 6,
+    workers = [], maxTasks = 6, maxRevisions = 2,
   } = input
   if (!Number.isSafeInteger(maxTasks) || maxTasks < 1 || maxTasks > 12) {
     throw new Error('maxTasks must be an integer from 1 through 12.')
+  }
+  if (!Number.isSafeInteger(maxRevisions) || maxRevisions < 0 || maxRevisions > 5) {
+    throw new Error('maxRevisions must be an integer from 0 through 5.')
   }
   if (!Array.isArray(workers) || workers.length > 12) {
     throw new Error('workers must be a list of at most 12 model roles.')
@@ -50,15 +55,16 @@ export function normalizeConfig(input = {}) {
     if (typeof id !== 'string' || !aliasPattern.test(id) || seen.has(id) || id === 'lead' || id === 'reviewer') {
       throw new Error('Every worker must have a unique lowercase alias (lead and reviewer are reserved).')
     }
+    assertNoCredentials(id)
     const assigned = route(worker.provider, worker.model, `Worker ${id}`)
     if (!assigned) throw new Error(`Worker ${id} needs a model route.`)
     if ((lead && sameModel(assigned, lead)) || (reviewer && sameModel(assigned, reviewer))) {
       throw new Error(`Worker ${id} must use a different model route from the lead and reviewer.`)
     }
     seen.add(id)
-    return { id, ...assigned }
+    return assertNoCredentials({ id, ...assigned })
   })
-  return { lead, reviewer, workers: normalizedWorkers, maxTasks }
+  return { lead, reviewer, workers: normalizedWorkers, maxTasks, maxRevisions }
 }
 
 export function modelStatus(config) {
@@ -69,6 +75,7 @@ export function modelStatus(config) {
     ...(config.reviewer ? { reviewer: { ...config.reviewer } } : {}),
     workers: config.workers.map(worker => ({ ...worker })),
     maxTasks: config.maxTasks,
+    maxRevisions: config.maxRevisions,
     message: ready
       ? 'Role configuration is complete. Runtime model availability has not been checked.'
       : 'Set the lead provider/model and at least one worker in the plugin configuration.',
@@ -88,7 +95,7 @@ export function preparePlan(input, config) {
     const id = `task-${i + 1}`
     const alias = text(task?.worker, `${id}.worker`, 32)
     const worker = config.workers.find(candidate => candidate.id === alias)
-    if (!worker) throw new Error(`${id}.worker is not a configured worker alias: ${alias}`)
+    if (!worker) throw new Error(`${id}.worker is not a configured worker alias.`)
     return {
       id,
       title: text(task.title, `${id}.title`, 120),
@@ -104,6 +111,7 @@ export function preparePlan(input, config) {
     acceptance,
     lead: { ...config.lead },
     reviewer: { ...config.reviewer },
+    maxRevisions: config.maxRevisions,
     tasks,
   }
 }

@@ -29,7 +29,7 @@ const input = {
   acceptance: '实现与资料一致',
   tasks: [task, { ...task, title: '验证', worker: 'research', scope: 'test/calc.test.js' }],
 }
-const plan = preparePlan(input, normalizeConfig(roleInput))
+const plan = preparePlan(input, normalizeConfig({ ...roleInput, maxRevisions: 0 }))
 const firstReport = { summary: '已实现中文计算函数', deliverables: ['src/calc.js'], verification: ['测试通过'], blockers: [] }
 const secondReport = { ...firstReport, summary: '完成资料检查', deliverables: ['test/calc.test.js'] }
 const pass = { decision: 'approved', summary: '独立检查通过', issues: [], evidence: ['复核产物及边界测试'] }
@@ -47,7 +47,7 @@ function fixture({
   depth = 1, root = true,
   outcomes = [complete(firstReport), complete(pass), complete(secondReport), complete(pass), complete(pass)],
   invalidModel = null, unsupported = false, inheritedContext = false,
-  onStart, onDispose,
+  onStart, onDispose, onResult,
 } = {}) {
   const events = []
   const requests = []
@@ -77,9 +77,10 @@ function fixture({
         return {
           childId: `child-${index}`,
           get result() {
+            onResult?.(index)
             return response instanceof Error ? Promise.reject(response) : Promise.resolve(response)
           },
-          async dispose() { events.push(`dispose:${index}`); onDispose?.(index) },
+          async dispose() { events.push(`dispose:${index}`); await onDispose?.(index) },
         }
       },
     },
@@ -222,6 +223,130 @@ test('final integration audit is mandatory even after per-task approval', async 
   assert.equal(f.requests.length, 3)
 })
 
+test('actionable review initiates bounded rework on the same worker and fresh independent review', async () => {
+  const f = fixture({ outcomes: [
+    complete(firstReport), complete(revise),
+    complete({ ...firstReport, summary: '边界已修复' }), complete(pass),
+    complete(secondReport), complete(pass), complete(pass),
+  ] })
+  const result = await executePlan(f.ctx, f.parent, preparePlan(input, normalizeConfig(roleInput)), new AbortController().signal)
+  assert.equal(result.status, 'approved')
+  assert.equal(result.maxRevisions, 2)
+  const row = result.tasks[0]
+  assert.deepEqual(row.attempts.map(a => [a.attempt, a.status, a.sessionId, a.reviewSessionId]), [
+    [1, 'revise', 'child-1', 'child-2'], [2, 'approved', 'child-3', 'child-4'],
+  ])
+  assert.equal(row.sessionId, 'child-3')
+  assert.equal(row.report.summary, '边界已修复')
+  assert.deepEqual(f.requests.slice(0, 4).map(r => r.agentOptions.model), ['small-code', 'strong', 'small-code', 'strong'])
+  const feedbackPrompt = f.requests[2].prompt[0].text
+  assert.match(feedbackPrompt, /revisionFeedback/)
+  assert.ok(feedbackPrompt.includes(revise.issues[0]))
+  assert.ok(feedbackPrompt.includes(task.scope))
+  assert.ok(f.requests[3].prompt[0].text.includes(revise.issues[0]))
+  assert.ok(f.requests[4].prompt[0].text.includes('边界已修复'))
+  assert.equal(f.requests.length, 7)
+})
+
+test('revision budget counts additional attempts and stops before dispatching other tasks', async () => {
+  for (const limit of [0, 1, 2, 5]) {
+    const outcomes = Array.from({ length: limit + 1 }, () => [complete(firstReport), complete(revise)]).flat()
+    const f = fixture({ outcomes })
+    const result = await executePlan(f.ctx, f.parent, preparePlan(input, normalizeConfig({ ...roleInput, maxRevisions: limit })), new AbortController().signal)
+    assert.equal(result.status, 'needs_lead')
+    assert.equal(result.tasks.length, 1)
+    assert.equal(result.tasks[0].status, 'blocked')
+    assert.equal(result.tasks[0].attempts.length, limit + 1)
+    assert.match(result.tasks[0].failure, /budget exhausted/)
+    assert.equal(f.requests.length, 2 * (limit + 1))
+    assert.equal(f.events.filter(e => e.startsWith('dispose:')).length, f.requests.length)
+  }
+})
+
+test('blocked, invalid, and failed reviews do not consume revision budget', async () => {
+  for (const verdict of [
+    complete({ ...pass, decision: 'blocked' }),
+    complete({ ...revise, issues: [] }),
+    complete({ ...pass, evidence: [] }),
+    new Error('model failure'),
+  ]) {
+    const f = fixture({ outcomes: [complete(firstReport), verdict] })
+    const result = await executePlan(f.ctx, f.parent, preparePlan(input, normalizeConfig(roleInput)), new AbortController().signal)
+    assert.equal(result.status, 'needs_lead')
+    assert.equal(result.tasks[0].attempts.length, 1)
+    assert.equal(f.requests.length, 2)
+  }
+})
+
+test('credential-like report or review data is withheld instead of displayed or forwarded', async () => {
+  const secret = 'sk-' + 'fakecredentialonlyfortests12345'
+  const cases = [
+    [[complete({ ...firstReport, verification: [secret] })], 1],
+    [[complete(firstReport), complete({ ...revise, issues: [secret] })], 2],
+    [[complete(firstReport), complete(pass), complete({ ...pass, evidence: [secret] })], 3],
+    [[{ stopReason: secret }], 1],
+    [[complete(firstReport), { stopReason: secret }], 2],
+  ]
+  for (const [outcomes, count] of cases) {
+    const f = fixture({ outcomes })
+    const single = preparePlan({ ...input, tasks: [task] }, normalizeConfig(roleInput))
+    const result = await executePlan(f.ctx, f.parent, single, new AbortController().signal)
+    assert.equal(result.status, 'needs_lead')
+    assert.equal(f.requests.length, count)
+    assert.ok(!JSON.stringify(result).includes(secret))
+    assert.ok(!JSON.stringify(f.requests).includes(secret))
+  }
+})
+
+test('cancelling a pending revision disposes the handle and prevents another review', { timeout: 3000 }, async () => {
+  const controller = new AbortController()
+  let release
+  const pending = new Promise(resolve => { release = resolve })
+  const f = fixture({
+    outcomes: [complete(firstReport), complete(revise), pending],
+    onResult: index => {
+      if (index === 3) queueMicrotask(() => controller.abort(new DOMException('Stop', 'AbortError')))
+    },
+  })
+  try {
+    await assert.rejects(executePlan(f.ctx, f.parent, preparePlan(input, normalizeConfig(roleInput)), controller.signal), { name: 'AbortError' })
+    assert.equal(f.requests.length, 3)
+    assert.equal(f.events.filter(e => e === 'dispose:3').length, 1)
+  } finally { release(complete(firstReport)) }
+})
+
+test('failed worker cleanup on revision is escalated without further dispatch', async () => {
+  const f = fixture({
+    outcomes: [complete(firstReport), complete(revise), complete(firstReport)],
+    onDispose(index) { if (index === 3) throw new Error('raw cleanup error') },
+  })
+  const result = await executePlan(f.ctx, f.parent, preparePlan(input, normalizeConfig(roleInput)), new AbortController().signal)
+  assert.equal(result.status, 'needs_lead')
+  assert.equal(result.tasks[0].attempts.length, 2)
+  assert.match(result.tasks[0].failure, /cleanup failed/)
+  assert.doesNotMatch(JSON.stringify(result), /raw cleanup error/)
+  assert.equal(f.requests.length, 3)
+})
+
+test('revoked worker authorization prevents a revision and raw preflight failure is not echoed', async () => {
+  const routes = [...roleInput.workers, { provider: 'gateway-a', model: 'strong' }]
+  const f = fixture({
+    routes,
+    outcomes: [complete(firstReport), complete(revise)],
+    onDispose(index) { if (index === 2) routes.splice(0, 1) },
+  })
+  const configured = preparePlan(input, normalizeConfig(roleInput))
+  const result = await executePlan(f.ctx, f.parent, configured, new AbortController().signal)
+  assert.equal(result.status, 'needs_lead')
+  assert.equal(f.requests.length, 2)
+  assert.equal(result.tasks[0].attempts[1].status, 'blocked')
+  const preflight = fixture()
+  preflight.ctx.llm.resolveCallConfig = async () => { throw new Error('private provider exception') }
+  await assert.rejects(executePlan(preflight.ctx, preflight.parent, configured, new AbortController().signal),
+    error => /unavailable route/.test(error.message) && !error.message.includes('private provider exception'))
+  assert.equal(preflight.requests.length, 0)
+})
+
 test('configured independent reviewer route is used for each fresh review and must be authorized', async () => {
   const reviewer = { provider: 'gateway-c', model: 'strong-reviewer' }
   const customPlan = preparePlan(input, normalizeConfig({
@@ -261,7 +386,10 @@ test('cancellation during the final reviewer cleanup does not report approval', 
 test('real SDK exposes execution only with native dependencies and validates its canonical result', { timeout: 15000 }, async () => {
   const ctx = new Context()
   const fibers = []
-  const f = fixture()
+  const f = fixture({ outcomes: [
+    complete(firstReport), complete(revise), complete(firstReport), complete(pass),
+    complete(secondReport), complete(pass), complete(pass),
+  ] })
   try {
     fibers.push(await ctx.plugin(SystemPrompt, {}))
     fibers.push(await ctx.plugin(ToolsService))
@@ -293,6 +421,8 @@ test('real SDK exposes execution only with native dependencies and validates its
     const value = await definition.execute(input, { agent: f.parent, signal })
     assert.equal(value.status, 'approved')
     assert.equal(value.reviewRequired, false)
+    assert.equal(value.tasks[0].attempts.length, 2)
+    assert.equal(value.tasks[0].attempts[0].status, 'revise')
     assert.deepEqual(validateJsonSchemaValue(definition.output.schema, value), [])
     await dependencies.dispose()
     fibers.pop()

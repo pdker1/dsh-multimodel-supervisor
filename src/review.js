@@ -51,13 +51,14 @@ function renderPrompt(extra, data) {
   return reviewerInstructions + '\n' + extra + '\n\nReview data (JSON):\n' + JSON.stringify(data, null, 2)
 }
 
-export function taskReviewPrompt(plan, task, report, handoffs) {
+export function taskReviewPrompt(plan, task, report, handoffs, feedback) {
   return renderPrompt('Review this single task against its stated criteria.', {
     goal: plan.goal,
     overallAcceptance: plan.acceptance,
     task: { id: task.id, title: task.title, instruction: task.instruction, scope: task.scope, criteria: task.criteria },
     candidateReport: report,
     previousApprovedHandoffs: handoffs,
+    ...(feedback ? { previousReviewIssues: feedback.independentReview.issues } : {}),
   })
 }
 
