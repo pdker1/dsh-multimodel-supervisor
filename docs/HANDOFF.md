@@ -2,10 +2,10 @@
 
 ## 当前状态
 
-- 成员：pdker1；角色：F；当前步骤：F02（模型角色配置与任务计划预览）。
+- 成员：pdker1；角色：F；当前步骤：F03（原生子智能体执行与任务交接）。
 - 目标仓库：`pdker1/dsh-multimodel-supervisor`，目标分支 `main`。成员已明确将项目由初始团队仓库改为个人新仓库；原仓库与 SVG 项目只读。
-- 已完成：F01 已通过测试并创建 [PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)；F02 实现和回归已通过，[PR #2](https://github.com/pdker1/dsh-multimodel-supervisor/pull/2) 已创建并核实。
-- 下一步：F03 原生子智能体执行与任务交接；按 F02 PR 真实时间计算下一次最早新 PR 时间。
+- 已完成：F01 [PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)、F02 [PR #2](https://github.com/pdker1/dsh-multimodel-supervisor/pull/2) 已创建并核实；F03 已实现、通过 11 项回归测试并保存到独立分支。
+- 下一步：时间允许后核实 F03 分支/PR 并创建 F03 PR；仅在其确实成功后实现 F04a 独立审核。
 
 ## F01 — 原生插件入口与最小调用
 
@@ -116,3 +116,48 @@ AI 建议：采用纯计划验证与实际 SDK 工具封装分离，避免先做
 - 下一次最早新 PR 时间：2026-12-08T12:23:46Z（北京时间 20:23:46）。
 - 下一步：F03 仅实现原生子智能体执行与交接。若前置 PR 已合并，按顺序调整 base。
 - 风险：模型可用性、强弱与权限尚未验证；实际工作调度必须在 F03 通过真实 SDK 接线后实现。组长复核 `src/plan.js` 中 `normalizeConfig`、`preparePlan` 与 `src/index.js` 工具配置。
+
+## F03 — 原生子智能体执行与交接
+
+### Git 与范围
+
+- 分支：`p2/f/03-native-execution`，暂定 base：`p2/f/02-model-plan`，最终目标：`main`。
+- 基线 SHA：`eeb8bacde7b89073c4124b533eaf46d1121cffd3`；F02 PR 成功后回读并导入真实远端 Git 对象。
+- 实现 SHA（GitHub）：`00a4b5a9ab488dcf3f8df53da3a4040571aef8a7`。
+- 本地实现 SHA：`0c7c86195733fee19b766a6fe81603e7095f78b5`；实现树 `08fb3709690649a3fa4b1889c411ebb9b9571836` 与实际 GitHub 树完全一致。
+- 依赖：[F02 PR #2](https://github.com/pdker1/dsh-multimodel-supervisor/pull/2)，当前 open；待父 PR 按顺序合并后调整目标及核对差异。
+- 文件：`src/execution.js`、`src/index.js`、`test/execution.test.js`、`package.json`、`README.md`、`docs/HANDOFF.md`。
+
+### 功能与接口
+
+- `multimodel_execute` 新增原生执行入口，输入与 `multimodel_plan` 相同。仅在 `subagents`、`sessionProjections`、`llm` 服务齐备时注册。F01/F02 的无副作用工具仍可独立使用。
+- 所有任务启动前校验实际根 Agent、当前 Lead provider/model、DSH 会话授权名单、委派深度、原生 spawn 能力、所有不同 Worker 的模型路由可用性；未通过则拒绝，不发起子任务。
+- 通过实际版本支持的 `ctx.subagents.startActivation` 调用 native spawn，`delivery: "caller"`，传入父 Agent、`agentOptions`、`outputSchema`、同一取消信号、深度上限 1。等待 `activation.result` 后释放该 activation 的句柄，而非等待任意会话。
+- 按计划顺序调用不同模型；每个 Worker 的结构化报告含 summary、deliverables、verification、blockers，后续任务获得前序报告（数据，不是指令）。保留 child Session ID。任何阻塞、无效报告、模型失败或上下文超限均暂停后续任务并交回主模型。
+- 输出 `executed` / `needs_lead` 及 `reviewRequired: true`；不能当作最终验收通过。F04a 才接入独立强模型审核门禁，F04b 才完善返工与异常/隐私策略。本步不提前实现并行、成本或 UI。
+
+调用示例：在 DSH 中设置 Lead、Worker 路由，启用原生子模型选择并将实际 Worker 加入授权名单，重新开启使用 Lead 的会话。先用 F02 的 JSON 示例调用 `multimodel_plan`，确认范围后以同输入调用 `multimodel_execute`。完成后将结构化报告交回 Lead。
+
+### 版本依据、真实测试和复现
+
+已取得实际发布的 `@deepseek-ai/dsh-subagent@0.2.2-rc.5`、`@deepseek-ai/dsh-subagent-spawn-in-process@0.2.2-rc.5`、`@deepseek-ai/dsh-tool-subagent@0.2.2-rc.5` npm 包，检查 `types.d.ts`、`src/index.ts`、`src/child-agent.ts` 与原生工具的 `model-selection-state.ts`、`model-selection.ts`；不是根据开发主干猜测接口。
+
+关键版本差异：0.2.2-rc.5 的用户授权是持久的每会话 projection `subagentModelSelectionPolicy`，而不是后期版本的实时设置读取。采用该精确版本仍公开但已标记 deprecated 的 `ctx.sessionProjections.stateOf(session, key)` 读取已存在的原生 projection；缺失时 fail closed，要求开启新的授权会话。不注册重复 projection 或自行扩大授权。对模型调用配置使用同版本原生工具所用的 `ctx.llm.resolveCallConfig`。
+
+| 检查 | 真实命令 | 结果 |
+| --- | --- | --- |
+| 语法 | Node v24.23.0 `--check src/index.js`、`--check src/plan.js`、`--check src/execution.js` | 通过 |
+| 真实 SDK 注册/执行封装与替身 | Node v24.23.0 `--test` | **11 项通过、0 失败**（F01/F02 6 项回归 + F03 5 项），含多模型顺序、报告传递、根 Agent/会话授权/预检拒绝、阻塞、取消释放及真实工具 schema 验证 |
+| 包检查 | `npm pack --dry-run --ignore-scripts --json` | 通过，7 项文件，含 execution.js、plan.js、角色配置示例 |
+| Git 暂存检查 | `git diff --cached --check` | 通过 |
+| 完整 DSH 客户端/真实 LLM | 未执行 | 测试使用实际 DSH 工具注册器、原生工具执行器及 SDK 输出 schema；子智能体/LLM 阶段使用严格匹配已查阅接口的测试替身，并未产生实际模型调用或真实文件改动。最终演示仍需在配置好模型的宿主执行。 |
+
+AI 建议：通过原生模型选择 policy 门禁而非自行开放模型路由；对照 0.2.2-rc.5 包源码修正主干版本假设后采纳。所有任务预检在启动之前，避免后项缺权限时已经执行前项。测试实际在 Node 24 运行。待本人确认：阅读 `src/execution.js`，运行 `npm ci; npm test`；最终在已配置的真实 DSH 环境用两个不同模型实际调用并核实 Session 记录。
+
+### PR 时间与续接
+
+- 上一 PR：[PR #2](https://github.com/pdker1/dsh-multimodel-supervisor/pull/2) 的真实创建时间为 2026-12-08T12:03:46Z（北京时间 20:03:46）。
+- F03 最早新 PR：2026-12-08T12:23:46Z（北京时间 20:23:46）；创建前重新查询相关三个仓库的全状态 PR、核实本人账号与时间、避免重复。
+- 本次 PR URL、GitHub createdAt：待回填（尚未创建，不提前创建 Draft）。
+- 风险：任务范围及不再委派是提示要求，非新权限边界；原生 DSH 继承权限和审批规则。本步失败可能保留部分文件修改，Lead 需检查。报告可能含用户任务内容，必须使用用户授权的模型配置。
+- 后续：F03 PR 核实成功后，F04a 以独立强模型审查本步产物并实现证据门禁。复核 `src/execution.js` 的 `preflightExecution`、`executePlan` 与新工具注册，保持 F01/F02 回归、真实宿主未验证项不得虚报。
