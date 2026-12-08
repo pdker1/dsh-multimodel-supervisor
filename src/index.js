@@ -1,6 +1,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
 import { modelStatus, normalizeConfig, preparePlan } from './plan.js'
+import { executePlan } from './execution.js'
 
 export const name = 'multimodel-supervisor'
 export const inject = ['tools']
@@ -38,11 +39,42 @@ const taskSchema = {
   },
 }
 const render = (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }]
+const planParameters = {
+  goal: { ...string, description: 'The user goal and relevant constraints.' },
+  acceptance: { ...string, description: 'Overall acceptance criteria.' },
+  tasks: {
+    type: 'array', required: true,
+    items: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        title: string, instruction: string, scope: string, criteria: string,
+        worker: { ...string, description: 'An alias from multimodel_status.' },
+      },
+    },
+  },
+}
+const textArray = { type: 'array', items: { type: 'string' }, required: true }
+const reportSchema = {
+  type: 'object', additionalProperties: false,
+  properties: {
+    summary: string, deliverables: textArray, verification: textArray, blockers: textArray,
+  },
+}
+const executionRowSchema = {
+  type: 'object', additionalProperties: false,
+  properties: {
+    id: string, title: string,
+    worker: { ...workerSchema, required: true },
+    status: { ...string, enum: ['executed', 'blocked'] },
+    sessionId: { type: 'string' },
+    report: reportSchema,
+    failure: { type: 'string' },
+  },
+}
 
 /**
- * F01: a side-effect-free smoke tool. It verifies that the host loaded the
- * bundle and can call its registered tool. Model selection and scheduling
- * will be implemented and verified in separate changes.
+ * Ping and plan preview work even when the optional delegation services
+ * are absent. Execution is registered in their dependency-owned scope.
  */
 export function apply(ctx, input = {}) {
   const config = normalizeConfig(input)
@@ -97,20 +129,7 @@ export function apply(ctx, input = {}) {
   ctx.tools.register(defineTool({
     name: 'multimodel_plan',
     description: 'Preview an ordered multi-model task plan. Check multimodel_status and assign each task to a configured worker alias. Return a validated plan only; this does not run models, tools or write files.',
-    parameters: {
-      goal: { ...string, description: 'The user goal and relevant constraints.' },
-      acceptance: { ...string, description: 'Overall acceptance criteria.' },
-      tasks: {
-        type: 'array', required: true,
-        items: {
-          type: 'object', additionalProperties: false,
-          properties: {
-            title: string, instruction: string, scope: string, criteria: string,
-            worker: { ...string, description: 'An alias from multimodel_status.' },
-          },
-        },
-      },
-    },
+    parameters: planParameters,
     output: {
       schema: {
         type: 'object', additionalProperties: false,
@@ -129,4 +148,40 @@ export function apply(ctx, input = {}) {
       return preparePlan(args, config)
     },
   }))
+
+  ctx.inject(['subagents', 'sessionProjections', 'llm'], (scope) => {
+    const busy = new Set()
+    scope.tools.register(defineTool({
+      name: 'multimodel_execute',
+      description: 'Execute an explicitly requested multi-model plan using the configured lead and authorized native spawn workers. Check multimodel_status, preview the plan first, then provide the same goal, acceptance and ordered tasks. Workers may modify files within existing DSH permissions. Only the root lead may execute. Each child returns a structured handoff and executes serially; blocked work stops later tasks. Reports are not independently reviewed; never claim acceptance based only on execution. Respect plan mode and do not start implementation when only planning is authorized.',
+      parameters: planParameters,
+      isConcurrencySafe: () => false,
+      output: {
+        schema: {
+          type: 'object', additionalProperties: false,
+          properties: {
+            status: { ...string, enum: ['executed', 'needs_lead'] },
+            reviewRequired: { type: 'boolean', required: true, const: true },
+            goal: string,
+            tasks: { type: 'array', items: executionRowSchema, required: true },
+            message: string,
+          },
+        },
+        render,
+      },
+      async execute(args, exec) {
+        exec.signal.throwIfAborted()
+        const parent = exec.agent
+        if (!parent) throw new Error('Delegation requires a live lead conversation.')
+        if (busy.has(parent)) throw new Error('The lead already has an active multi-model execution.')
+        const plan = preparePlan(args, config)
+        busy.add(parent)
+        try {
+          return await executePlan(scope, parent, plan, exec.signal)
+        } finally {
+          busy.delete(parent)
+        }
+      },
+    }))
+  })
 }
