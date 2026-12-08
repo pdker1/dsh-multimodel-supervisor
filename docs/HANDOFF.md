@@ -4,8 +4,8 @@
 
 - 成员：pdker1；角色：F；当前步骤：F02（模型角色配置与任务计划预览）。
 - 目标仓库：`pdker1/dsh-multimodel-supervisor`，目标分支 `main`。成员已明确将项目由初始团队仓库改为个人新仓库；原仓库与 SVG 项目只读。
-- 已完成：F01 已通过测试并创建 [PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)；F02 实现和回归已通过，PR 等待 20 分钟间隔。
-- 下一步：核实 F02 远端分支和 PR 时间后创建 F02 PR；真实子智能体执行（F03）只能在 F02 PR 成功后开始。
+- 已完成：F01 已通过测试并创建 [PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)；F02 实现和回归已通过，[PR #2](https://github.com/pdker1/dsh-multimodel-supervisor/pull/2) 已创建并核实。
+- 下一步：F03 原生子智能体执行与任务交接；按 F02 PR 真实时间计算下一次最早新 PR 时间。
 
 ## F01 — 原生插件入口与最小调用
 
@@ -111,7 +111,8 @@ AI 建议：采用纯计划验证与实际 SDK 工具封装分离，避免先做
 
 - 上一 PR：[PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)，真实创建时间 2026-12-08T11:40:20Z（北京时间 19:40:20）。
 - F02 最早新 PR 时间：2026-12-08T12:00:20Z（北京时间 20:00:20）；创建前再次核实本人在相关仓库的全部状态 PR，发现更新记录则重新计时。
-- 本次 PR URL：待回填（尚未创建，不提前创建 Draft）。
-- 本次 GitHub createdAt：待回填。
-- 下一步：在允许时间后核实分支 head 与 PR 不重复，创建 F02 PR，回读真实编号/时间/base/head/Files changed，将链接和时间回填到本分支，再开始 F03。若前置 PR 已合并，按顺序调整 base。
+- 本次 PR URL：[PR #2](https://github.com/pdker1/dsh-multimodel-supervisor/pull/2)，base `p2/f/01-native-entry`，head `p2/f/02-model-plan`；回读证实 Files changed 包含 `docs/HANDOFF.md`。
+- 本次 GitHub createdAt：2026-12-08T12:03:46Z（北京时间 20:03:46）。
+- 下一次最早新 PR 时间：2026-12-08T12:23:46Z（北京时间 20:23:46）。
+- 下一步：F03 仅实现原生子智能体执行与交接。若前置 PR 已合并，按顺序调整 base。
 - 风险：模型可用性、强弱与权限尚未验证；实际工作调度必须在 F03 通过真实 SDK 接线后实现。组长复核 `src/plan.js` 中 `normalizeConfig`、`preparePlan` 与 `src/index.js` 工具配置。
