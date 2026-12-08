@@ -2,10 +2,10 @@
 
 ## 当前状态
 
-- 成员：pdker1；角色：F；当前步骤：F03（原生子智能体执行与任务交接）。
+- 成员：pdker1；角色：F；当前步骤：F04a（独立审核与证据门禁）。
 - 目标仓库：`pdker1/dsh-multimodel-supervisor`，目标分支 `main`。成员已明确将项目由初始团队仓库改为个人新仓库；原仓库与 SVG 项目只读。
-- 已完成：F01 [PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)、F02 [PR #2](https://github.com/pdker1/dsh-multimodel-supervisor/pull/2)、F03 [PR #3](https://github.com/pdker1/dsh-multimodel-supervisor/pull/3) 已创建并核实；F03 通过 11 项回归测试。
-- 下一步：F04a 独立审核与证据门禁，遵守 F03 PR 创建时间及新 PR 间隔。
+- 已完成：F01 [PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)、F02 [PR #2](https://github.com/pdker1/dsh-multimodel-supervisor/pull/2)、F03 [PR #3](https://github.com/pdker1/dsh-multimodel-supervisor/pull/3) 已创建并核实；F04a 实现及 15 项测试通过，已保存独立分支、等待 PR。
+- 下一步：达到新 PR 最早时间后创建 F04a PR；确实成功后方可开始 F04b 自动返工与取消、异常及隐私边界。
 
 ## F01 — 原生插件入口与最小调用
 
@@ -163,3 +163,48 @@ AI 建议：通过原生模型选择 policy 门禁而非自行开放模型路由
 - 下一次最早新 PR 时间：2026-12-08T12:46:55Z（北京时间 20:46:55）。
 - 风险：任务范围及不再委派是提示要求，非新权限边界；原生 DSH 继承权限和审批规则。本步失败可能保留部分文件修改，Lead 需检查。报告可能含用户任务内容，必须使用用户授权的模型配置。
 - 后续：F03 PR 核实成功后，F04a 以独立强模型审查本步产物并实现证据门禁。复核 `src/execution.js` 的 `preflightExecution`、`executePlan` 与新工具注册，保持 F01/F02 回归、真实宿主未验证项不得虚报。
+
+## F04a — 独立强模型审核门禁
+
+### Git 与范围
+
+- 分支：`p2/f/04a-independent-review`；暂定 base：`p2/f/03-native-execution`；最终目标：`main`。
+- 基线 SHA：`3adb4247f09f3ad6fe8bd19a75e14a603e105331`，F03 PR 成功并回填后回读并导入真实远端 Git 对象。
+- 实现 SHA（GitHub）：`d016f229743505057753a6689ab934bbd86eb769`。
+- 本地实现 SHA：`ec5e3d87a74aaa6bf8c17c5e76971bfaf7436315`，实现树 `44701990e8a70608e8bfc912828cac904001d797` 与 GitHub 一致。
+- 依赖：[F03 PR #3](https://github.com/pdker1/dsh-multimodel-supervisor/pull/3)，仍 open；父 PR 合并后核对差异及目标。
+- 文件：`src/review.js`、`src/execution.js`、`src/index.js`、`test/execution.test.js`、`examples/model-roles.patch.yml`、`package.json`、`README.md`、`docs/HANDOFF.md`。
+
+### 功能与验收门禁
+
+- 在原生执行基础上强制每任务启用独立 Reviewer：缺省使用主模型路由，也可配置第三种强模型。启动任何 Worker 前预检所有 Worker 和 Reviewer 的会话授权与模型可用性，且 spawn 必须支持新鲜上下文（`inheritsParentContext: false`）。
+- Worker 提交候选报告后，Reviewer 在独立子会话阅读真实产物、检查验收条件和测试证据；使用 `REVIEW_REPORT_SCHEMA` 返回 `decision`、summary、issues、evidence。
+- 只有明确 approved、无未解决 issues、evidence 非空且 Worker 自报 blockers 为空，任务才通过并交接给后项。缺失/非法/矛盾结论、拒绝、无法审核、模型失败、超限或取消都不能通过。
+- 所有单项通过后，强制执行另一个独立整体验收，对比完整目标、前后任务及可能的回归；即使只有一个任务也要整体审核。
+- `multimodel_execute` 最终只在全部门禁通过时返回 `status: "approved", reviewRequired: false`；否则 `needs_lead`，停止剩余任务。每项输出保留 worker Session ID、reviewSessionId、具体报告与审核证据，最终审查记录在 integration。
+- F04a 不自动返工：revise 反馈给 Lead，F04b 才加入有上限的自动修正。未提前实现并行、自动路由、成本、UI。
+
+调用示例：按 README 配置 Worker 与 Reviewer，原生 DSH Subagent 允许名单必须同时包含所有使用的 Worker 和 Reviewer（Reviewer 使用 Lead 时也授权 Lead 路由），重新创建主会话。先预览，再调用 `multimodel_execute`。只有 approved 表示插件模型审核门禁通过，仍须根据证据如实向用户汇报。
+
+### 测试与证据
+
+沿用 Node.js v24.23.0、真实 DSH SDK 0.2.2-rc.5。未添加外部模型依赖或运行真实 LLM。
+
+| 检查 | 真实命令 | 结果 |
+| --- | --- | --- |
+| 语法 | Node 24 分别 `--check src/index.js`、`src/plan.js`、`src/execution.js`、`src/review.js` | 通过 |
+| 回归及审核 | Node 24 `--test` | **15 项通过，0 失败**。保留 F01–F03 关键断言并调整预期为强制审核；新增无证据/矛盾/拒绝/异常、整体失败、独立第三模型路线、最终审核释放阶段取消等用例 |
+| 原生结构化 schema | 同一 SDK 测试调用 `assertObjectJsonSchema`、`validateJsonSchemaValue` | Worker 与 Reviewer schema 和 canonical result 均验证成功 |
+| 打包 | `npm pack --dry-run --ignore-scripts --json` | 通过，8 项文件，含 review.js |
+| Git 暂存检查 | `git diff --cached --check` | 通过 |
+| 真实客户端、模型与文件审查 | 未执行 | 使用真实 DSH 工具 SDK 和可控子智能体/模型测试替身，不声称实际模型验证了真实项目 |
+
+AI 检查与修正：选择独立原生 spawn 审核而非让 Worker 自评，核对精确版本 spawn 的独立上下文能力，全部角色在工作开始前预检。测试发现取消与 final approval 必须有明确边界，增加审核句柄释放后取消检查与对应复验。待本人确认：阅读变更、在 Node 24 运行 `npm ci; npm test`，最终实机运行并亲自核查 Reviewer 证据。
+
+### PR 时间与后续
+
+- 上一 PR [#3](https://github.com/pdker1/dsh-multimodel-supervisor/pull/3) 真实创建时间 2026-12-08T12:26:55Z（北京时间 20:26:55）。
+- 下一条 F04a PR 最早时间 2026-12-08T12:46:55Z（北京时间 20:46:55）；创建前检查本人相关仓库最新所有状态 PR、账号与时间，防止重复或提前创建。
+- 本次 PR URL / GitHub createdAt：待回填（尚未创建，不提前开 Draft）。
+- 待复核：`src/review.js` 的 `normalizeReview` / 审核提示，`src/execution.js` 的 `reviewCandidate` / `executePlan` / 预检。Reviewer 的只审查不修改要求属于提示，不是新的硬性只读沙箱；原生 DSH 权限仍生效。审核证据属于模型提交的判断，不能保证绝对正确。保留未通过的工作区状态供 Lead 检查。
+- F04a PR 核实成功后继续 F04b 自动返工、完整取消异常策略和隐私边界。
