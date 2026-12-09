@@ -78,6 +78,47 @@ test('ordered preview preserves multiline Chinese, code, and assigned provider r
   assert.deepEqual(preparePlan(input, normalizeConfig(roleInput)), plan)
 })
 
+test('parallel schedule is opt-in, contiguous, bounded and allows shared reads', () => {
+  const roles = normalizeConfig(roleInput)
+  assert.equal(modelStatus(roles).maxParallel, 2)
+  assert.deepEqual(preparePlan(input, roles).batches.map(batch => batch.taskIds), [['task-1'], ['task-2']])
+  const independent = n => ({
+    ...task, parallelGroup: 'independent', readPaths: ['docs/spec.md'], writePaths: [`src/module-${n}.js`],
+  })
+  const grouped = { ...input, tasks: [independent(1), independent(2), independent(3), task] }
+  const bounded = preparePlan({ ...grouped, maxParallel: 99 }, roles)
+  assert.equal(bounded.maxParallel, 2)
+  assert.deepEqual(bounded.batches.map(batch => batch.taskIds), [['task-1', 'task-2'], ['task-3'], ['task-4']])
+  assert.deepEqual(preparePlan(grouped, normalizeConfig({ ...roleInput, maxParallel: 1 })).batches.map(batch => batch.taskIds),
+    [['task-1'], ['task-2'], ['task-3'], ['task-4']])
+  for (const maxParallel of [0, 5, 1.5, '2', NaN]) {
+    assert.throws(() => normalizeConfig({ ...roleInput, maxParallel }), /maxParallel/)
+  }
+})
+
+test('reject ambiguous paths, overlapping writes and noncontiguous groups before dispatch', () => {
+  const roles = normalizeConfig(roleInput)
+  const a = { ...task, parallelGroup: 'independent', readPaths: ['docs/spec.md'], writePaths: ['src/a'] }
+  const b = { ...a, writePaths: ['src/b'], readPaths: ['docs/spec.md'] }
+  const preview = tasks => preparePlan({ ...input, tasks }, roles)
+  assert.doesNotThrow(() => preview([a, b]))
+  for (const bad of [
+    { ...b, writePaths: ['SRC/A'] },
+    { ...b, writePaths: ['src/a/file.js'] },
+    { ...b, readPaths: ['src/a/file.js'] },
+    { ...b, writePaths: ['docs'] },
+    { ...b, readPaths: ['src'], writePaths: [] },
+  ]) assert.throws(() => preview([a, bad]), /Parallel scope conflict/)
+  for (const path of ['.', '..', '/root', 'C:/src/x.js', 'src/../a', 'src\\a', 'src/*', 'src//a', 'src/a.', 'src/COM1.js', 'src/FOO~1.js', 'src/a b', 'src/a:stream']) {
+    assert.throws(() => preview([a, { ...b, writePaths: [path] }]), /workspace-relative/)
+  }
+  assert.throws(() => preview([a, { ...b, writePaths: ['src/B', 'src/b'] }]), /duplicate/)
+  assert.throws(() => preview([a, { ...b, writePaths: [] , readPaths: [] }]), /at least one/)
+  assert.throws(() => preview([a, { ...b, readPaths: undefined }]), /explicit array/)
+  assert.throws(() => preview([a, task, b]), /contiguous/)
+  assert.throws(() => preview([{ ...task, readPaths: [] }]), /parallelGroup/)
+})
+
 test('reject missing or oversized fields and tasks assigned outside the role configuration', () => {
   const roles = normalizeConfig(roleInput)
   assert.throws(() => preparePlan(input, normalizeConfig()), /Complete model-role/)

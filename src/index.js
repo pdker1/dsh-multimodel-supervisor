@@ -18,6 +18,7 @@ export const Config = Schema.object({
   })).default([]),
   maxTasks: Schema.number().default(6),
   maxRevisions: Schema.number().default(2),
+  maxParallel: Schema.number().default(2),
 })
 
 const string = { type: 'string', required: true }
@@ -31,12 +32,25 @@ const workerSchema = {
   additionalProperties: false,
   properties: { id: string, provider: string, model: string },
 }
+const paths = { type: 'array', items: { type: 'string' } }
+const parallelFields = {
+  parallelGroup: { type: 'string', description: 'Optional contiguous independent group alias. Omit for serial tasks.' },
+  readPaths: { ...paths, description: 'Explicit workspace-relative paths read by this task; required in a parallel group, may be empty.' },
+  writePaths: { ...paths, description: 'Explicit workspace-relative paths written by this task; required in a parallel group, may be empty.' },
+}
+const batchesSchema = {
+  type: 'array', required: true,
+  items: { type: 'object', additionalProperties: false, properties: {
+    id: string, taskIds: { ...paths, required: true },
+  } },
+}
 const taskSchema = {
   type: 'object',
   additionalProperties: false,
   properties: {
     id: string, title: string, instruction: string, scope: string, criteria: string,
     worker: { ...workerSchema, required: true },
+    ...parallelFields,
   },
 }
 const render = (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }]
@@ -50,6 +64,7 @@ const planParameters = {
       properties: {
         title: string, instruction: string, scope: string, criteria: string,
         worker: { ...string, description: 'An alias from multimodel_status.' },
+        ...parallelFields,
       },
     },
   },
@@ -78,6 +93,7 @@ const executionRowSchema = {
   properties: {
     id: string, title: string,
     worker: { ...workerSchema, required: true },
+    batchId: string,
     status: { ...string, enum: ['approved', 'blocked'] },
     attempts: {
       type: 'array', required: true,
@@ -142,6 +158,7 @@ export function apply(ctx, input = {}) {
           workers: { type: 'array', items: workerSchema, required: true },
           maxTasks: { type: 'number', required: true },
           maxRevisions: { type: 'number', required: true },
+          maxParallel: { type: 'number', required: true },
           message: string,
         },
       },
@@ -155,7 +172,7 @@ export function apply(ctx, input = {}) {
 
   ctx.tools.register(defineTool({
     name: 'multimodel_plan',
-    description: 'Preview an ordered multi-model task plan. Check multimodel_status and assign each task to a configured worker alias. Return a validated plan only; this does not run models, tools or write files.',
+    description: 'Preview an ordered multi-model plan and bounded execution batches. Use configured worker aliases. Only explicitly independent contiguous parallelGroup tasks with complete readPaths and writePaths declarations may run together; reject overlapping write/read or write/write scopes. Omit group fields for dependent, uncertain, shared-resource or serial tasks. Return a validated preview only; no model calls or writes.',
     parameters: planParameters,
     output: {
       schema: {
@@ -166,7 +183,9 @@ export function apply(ctx, input = {}) {
           lead: { ...routeSchema, required: true },
           reviewer: { ...routeSchema, required: true },
           maxRevisions: { type: 'number', required: true },
+          maxParallel: { type: 'number', required: true },
           tasks: { type: 'array', items: taskSchema, required: true },
+          batches: batchesSchema,
         },
       },
       render,
@@ -178,10 +197,12 @@ export function apply(ctx, input = {}) {
   }))
 
   ctx.inject(['subagents', 'sessionProjections', 'llm'], (scope) => {
-    const busy = new Set()
+    // One executing plan per plugin instance; distinct parent sessions may
+    // share the same workspace, so do not overlap plugin-managed plans.
+    let busy = false
     scope.tools.register(defineTool({
       name: 'multimodel_execute',
-      description: 'Execute an explicitly requested multi-model plan using the configured lead, authorized native spawn workers and independent strong-model reviewer. Check multimodel_status, preview the plan first, then pass the same goal, acceptance and ordered tasks. Workers may modify files within existing DSH permissions. Only the root lead may execute. Every task must receive evidence-based independent approval before later tasks start. Only an explicit actionable revise verdict allows scoped rework by the same worker, bounded by maxRevisions, with a fresh independent review. A separate final audit checks the combined result; failed final audit requires lead intervention. Approved means all gates passed; needs_lead means incomplete or rejected work. Never include credentials. Respect plan mode and do not start implementation when only planning is authorized.',
+      description: 'Execute an explicitly requested multi-model plan using the configured lead, authorized native spawn workers and independent reviewer. Preview first and pass the same plan parameters. Only explicitly independent contiguous groups with disjoint write/read and write/write declared paths may run concurrently, bounded by maxParallel. No hidden dependencies or shared resources; omit group fields if uncertain. Worker activations in a batch settle before serial independent review and bounded revision; every task in the batch must approve before another batch starts. Existing DSH permissions apply, declared paths are not a sandbox. A mandatory final audit checks the combined result. Approved means all gates passed; needs_lead means incomplete or rejected work. Never include credentials. Respect plan mode.',
       parameters: planParameters,
       isConcurrencySafe: () => false,
       output: {
@@ -193,6 +214,8 @@ export function apply(ctx, input = {}) {
             goal: string,
             reviewer: { ...routeSchema, required: true },
             maxRevisions: { type: 'number', required: true },
+            maxParallel: { type: 'number', required: true },
+            batches: batchesSchema,
             tasks: { type: 'array', items: executionRowSchema, required: true },
             integration: { type: 'object', additionalProperties: false, properties: reviewFields },
             message: string,
@@ -204,13 +227,13 @@ export function apply(ctx, input = {}) {
         exec.signal.throwIfAborted()
         const parent = exec.agent
         if (!parent) throw new Error('Delegation requires a live lead conversation.')
-        if (busy.has(parent)) throw new Error('The lead already has an active multi-model execution.')
+        if (busy) throw new Error('The plugin already has an active multi-model execution.')
         const plan = preparePlan(args, config)
-        busy.add(parent)
+        busy = true
         try {
           return await executePlan(scope, parent, plan, exec.signal)
         } finally {
-          busy.delete(parent)
+          busy = false
         }
       },
     }))
