@@ -8,9 +8,15 @@
       - id: code
         provider: gateway-a
         model: small-code-model
+        capabilities: [coding, testing]
+        maxDifficulty: standard
+        priority: 10
       - id: research
         provider: gateway-b
         model: small-general-model
+        capabilities: [research, documentation, analysis, general]
+        maxDifficulty: standard
+        priority: 20
     # Omitting reviewerProvider/reviewerModel selects the same route as lead.
     # Authorize every worker and the reviewer route in native DSH Subagent
     # model selection before starting a fresh lead session.

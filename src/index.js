@@ -2,6 +2,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
 import { modelStatus, normalizeConfig, preparePlan } from './plan.js'
 import { executePlan } from './execution.js'
+import { DIFFICULTIES, TASK_TYPES } from './routing.js'
 
 export const name = 'multimodel-supervisor'
 export const inject = ['tools']
@@ -15,6 +16,9 @@ export const Config = Schema.object({
     id: Schema.string().required(),
     provider: Schema.string().required(),
     model: Schema.string().required(),
+    capabilities: Schema.array(Schema.string()).default([]),
+    maxDifficulty: Schema.string().default('standard'),
+    priority: Schema.number().default(50),
   })).default([]),
   maxTasks: Schema.number().default(6),
   maxRevisions: Schema.number().default(2),
@@ -31,6 +35,27 @@ const workerSchema = {
   type: 'object',
   additionalProperties: false,
   properties: { id: string, provider: string, model: string },
+}
+const taskTypeSchema = { type: 'string', enum: [...TASK_TYPES] }
+const difficultySchema = { type: 'string', enum: [...DIFFICULTIES] }
+const configuredWorkerSchema = {
+  ...workerSchema,
+  properties: {
+    ...workerSchema.properties,
+    capabilities: { type: 'array', items: taskTypeSchema, required: true },
+    maxDifficulty: { ...difficultySchema, required: true },
+    priority: { type: 'number', required: true },
+  },
+}
+const routingSchema = {
+  type: 'object', additionalProperties: false, required: true,
+  properties: {
+    mode: { ...string, enum: ['manual', 'auto'] },
+    taskType: taskTypeSchema,
+    difficulty: difficultySchema,
+    eligibleWorkers: { type: 'array', items: { type: 'string' } },
+    reason: string,
+  },
 }
 const paths = { type: 'array', items: { type: 'string' } }
 const parallelFields = {
@@ -50,6 +75,7 @@ const taskSchema = {
   properties: {
     id: string, title: string, instruction: string, scope: string, criteria: string,
     worker: { ...workerSchema, required: true },
+    routing: routingSchema,
     ...parallelFields,
   },
 }
@@ -63,7 +89,9 @@ const planParameters = {
       type: 'object', additionalProperties: false,
       properties: {
         title: string, instruction: string, scope: string, criteria: string,
-        worker: { ...string, description: 'An alias from multimodel_status.' },
+        worker: { ...string, description: 'A configured worker alias, or auto to select by declared taskType and difficulty.' },
+        taskType: { ...taskTypeSchema, description: 'Lead-assessed task type; required with auto or difficulty.' },
+        difficulty: { ...difficultySchema, description: 'Lead-assessed difficulty; required with auto or taskType.' },
         ...parallelFields,
       },
     },
@@ -93,6 +121,7 @@ const executionRowSchema = {
   properties: {
     id: string, title: string,
     worker: { ...workerSchema, required: true },
+    routing: routingSchema,
     batchId: string,
     status: { ...string, enum: ['approved', 'blocked'] },
     attempts: {
@@ -145,7 +174,7 @@ export function apply(ctx, input = {}) {
 
   ctx.tools.register(defineTool({
     name: 'multimodel_status',
-    description: 'Show the user-configured model roles and task limit. ready means the role configuration is complete; runtime model availability is not checked.',
+    description: 'Show user-configured model roles, declared Worker task capabilities, maxDifficulty, priority and limits. ready means role configuration is complete; runtime model availability and capability claims are not verified.',
     parameters: {},
     output: {
       schema: {
@@ -155,7 +184,7 @@ export function apply(ctx, input = {}) {
           ready: { type: 'boolean', required: true },
           lead: routeSchema,
           reviewer: routeSchema,
-          workers: { type: 'array', items: workerSchema, required: true },
+          workers: { type: 'array', items: configuredWorkerSchema, required: true },
           maxTasks: { type: 'number', required: true },
           maxRevisions: { type: 'number', required: true },
           maxParallel: { type: 'number', required: true },
@@ -172,7 +201,7 @@ export function apply(ctx, input = {}) {
 
   ctx.tools.register(defineTool({
     name: 'multimodel_plan',
-    description: 'Preview an ordered multi-model plan and bounded execution batches. Use configured worker aliases. Only explicitly independent contiguous parallelGroup tasks with complete readPaths and writePaths declarations may run together; reject overlapping write/read or write/write scopes. Omit group fields for dependent, uncertain, shared-resource or serial tasks. Return a validated preview only; no model calls or writes.',
+    description: 'Preview an ordered multi-model plan and bounded execution batches. Use a configured worker alias, or worker=auto plus taskType and difficulty assessed by the Lead. Auto selects a declared matching capability and smallest adequate difficulty, then lower priority and config order; no matching Worker means revise the plan. Only explicitly independent contiguous parallelGroup tasks with complete readPaths and writePaths declarations may run together; reject overlapping write/read or write/write scopes. Omit group fields for dependent, uncertain, shared-resource or serial tasks. Return a validated preview only; no model calls or writes.',
     parameters: planParameters,
     output: {
       schema: {
@@ -202,7 +231,7 @@ export function apply(ctx, input = {}) {
     let busy = false
     scope.tools.register(defineTool({
       name: 'multimodel_execute',
-      description: 'Execute an explicitly requested multi-model plan using the configured lead, authorized native spawn workers and independent reviewer. Preview first and pass the same plan parameters. Only explicitly independent contiguous groups with disjoint write/read and write/write declared paths may run concurrently, bounded by maxParallel. No hidden dependencies or shared resources; omit group fields if uncertain. Worker activations in a batch settle before serial independent review and bounded revision; every task in the batch must approve before another batch starts. Existing DSH permissions apply, declared paths are not a sandbox. A mandatory final audit checks the combined result. Approved means all gates passed; needs_lead means incomplete or rejected work. Never include credentials. Respect plan mode.',
+      description: 'Execute an explicitly requested multi-model plan using the configured lead, authorized native spawn workers and independent reviewer. Preview first and pass the same plan parameters. Auto worker routing requires Lead-assessed taskType and difficulty, uses only configured capabilities, and all selected routes must pass DSH authorization and availability preflight; never silently switch to another model on failure. Only explicitly independent contiguous groups with disjoint write/read and write/write declared paths may run concurrently, bounded by maxParallel. No hidden dependencies or shared resources; omit group fields if uncertain. Worker activations in a batch settle before serial independent review and same-worker bounded revision; every task in the batch must approve before another batch starts. Existing DSH permissions apply, declared paths are not a sandbox. A mandatory final audit checks the combined result. Approved means all gates passed; needs_lead means incomplete or rejected work. Never include credentials. Respect plan mode.',
       parameters: planParameters,
       isConcurrencySafe: () => false,
       output: {

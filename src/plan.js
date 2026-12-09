@@ -5,6 +5,7 @@
 
 import { assertNoCredentials } from './privacy.js'
 import { buildBatches, normalizeParallelTask } from './schedule.js'
+import { normalizeWorkerCapabilities, selectWorker } from './routing.js'
 
 const aliasPattern = /^[a-z][a-z0-9-]{0,31}$/
 const MAX_FIELD_CHARS = 4000
@@ -56,8 +57,8 @@ export function normalizeConfig(input = {}) {
   const seen = new Set()
   const normalizedWorkers = workers.map(worker => {
     const id = worker?.id
-    if (typeof id !== 'string' || !aliasPattern.test(id) || seen.has(id) || id === 'lead' || id === 'reviewer') {
-      throw new Error('Every worker must have a unique lowercase alias (lead and reviewer are reserved).')
+    if (typeof id !== 'string' || !aliasPattern.test(id) || seen.has(id) || ['lead', 'reviewer', 'auto'].includes(id)) {
+      throw new Error('Every worker must have a unique lowercase alias (lead, reviewer and auto are reserved).')
     }
     assertNoCredentials(id)
     const assigned = route(worker.provider, worker.model, `Worker ${id}`)
@@ -66,7 +67,7 @@ export function normalizeConfig(input = {}) {
       throw new Error(`Worker ${id} must use a different model route from the lead and reviewer.`)
     }
     seen.add(id)
-    return assertNoCredentials({ id, ...assigned })
+    return assertNoCredentials({ id, ...assigned, ...normalizeWorkerCapabilities(worker, id) })
   })
   return { lead, reviewer, workers: normalizedWorkers, maxTasks, maxRevisions, maxParallel }
 }
@@ -77,7 +78,7 @@ export function modelStatus(config) {
     ready,
     ...(config.lead ? { lead: { ...config.lead } } : {}),
     ...(config.reviewer ? { reviewer: { ...config.reviewer } } : {}),
-    workers: config.workers.map(worker => ({ ...worker })),
+    workers: config.workers.map(worker => ({ ...worker, capabilities: [...worker.capabilities] })),
     maxTasks: config.maxTasks,
     maxRevisions: config.maxRevisions,
     maxParallel: config.maxParallel,
@@ -99,15 +100,13 @@ export function preparePlan(input, config) {
   const tasks = input.tasks.map((task, i) => {
     const id = `task-${i + 1}`
     const alias = text(task?.worker, `${id}.worker`, 32)
-    const worker = config.workers.find(candidate => candidate.id === alias)
-    if (!worker) throw new Error(`${id}.worker is not a configured worker alias.`)
     return {
       id,
       title: text(task.title, `${id}.title`, 120),
       instruction: text(task.instruction, `${id}.instruction`),
       scope: text(task.scope, `${id}.scope`),
       criteria: text(task.criteria, `${id}.criteria`),
-      worker: { ...worker },
+      ...selectWorker(task, alias, config.workers, id),
       ...normalizeParallelTask(task, id),
     }
   })

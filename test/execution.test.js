@@ -262,6 +262,59 @@ test('conflicting declaration or unavailable route prevents the entire plan from
   assert.equal(denied.requests.length, 0)
 })
 
+const autoRoles = {
+  ...roleInput,
+  workers: [
+    { ...roleInput.workers[0], capabilities: ['coding'], maxDifficulty: 'simple', priority: 10 },
+    { ...roleInput.workers[1], capabilities: ['research', 'coding'], maxDifficulty: 'standard', priority: 20 },
+  ],
+}
+const autoInput = {
+  ...parallelInput,
+  tasks: [
+    { ...parallelInput.tasks[0], worker: 'auto', taskType: 'coding', difficulty: 'simple' },
+    { ...parallelInput.tasks[1], worker: 'auto', taskType: 'research', difficulty: 'standard' },
+    { ...parallelInput.tasks[2], worker: 'auto', taskType: 'coding', difficulty: 'standard' },
+  ],
+}
+
+test('auto-routed workers are used by native execution, with same-worker revision and unchanged independent reviewer', async () => {
+  const configured = preparePlan(autoInput, normalizeConfig(autoRoles))
+  const f = fixture({ outcomes: [
+    complete(firstReport), complete(secondReport), complete(revise), complete(firstReport), complete(pass), complete(pass),
+    complete(secondReport), complete(pass), complete(pass),
+  ] })
+  const result = await executePlan(f.ctx, f.parent, configured, new AbortController().signal)
+  assert.equal(result.status, 'approved')
+  assert.deepEqual(result.tasks.map(t => t.worker.id), ['code', 'research', 'research'])
+  assert.deepEqual(result.tasks.map(t => t.routing), configured.tasks.map(t => t.routing))
+  assert.deepEqual(f.requests.map(r => r.agentOptions.model), [
+    'small-code', 'small-research', 'strong', 'small-code', 'strong', 'strong', 'small-research', 'strong', 'strong',
+  ])
+  assert.match(f.requests[0].prompt[0].text, /"taskType": "coding"/)
+  assert.match(f.requests[3].prompt[0].text, /"difficulty": "simple"/)
+  assert.match(f.requests[4].prompt[0].text, /"taskType": "coding"/)
+  assert.equal(result.tasks[0].attempts.length, 2)
+})
+
+test('unavailable or unauthorized auto-selected Worker fails preflight without fallback even if another candidate is authorized', async () => {
+  const configured = preparePlan({ ...autoInput, tasks: [autoInput.tasks[0]] }, normalizeConfig(autoRoles))
+  assert.deepEqual(configured.tasks[0].routing.eligibleWorkers, ['code', 'research'])
+  const unavailable = fixture({ invalidModel: 'small-code' })
+  await assert.rejects(executePlan(unavailable.ctx, unavailable.parent, configured, new AbortController().signal), /unavailable route/)
+  assert.equal(unavailable.requests.length, 0)
+  assert.deepEqual(unavailable.events, ['resolve:small-code'])
+  const denied = fixture({ routes: [roleInput.workers[1], { provider: 'gateway-a', model: 'strong' }] })
+  await assert.rejects(executePlan(denied.ctx, denied.parent, configured, new AbortController().signal), /not authorized/)
+  assert.equal(denied.requests.length, 0)
+  assert.deepEqual(denied.events, [])
+  const authorizedWithoutOtherCandidate = fixture({
+    routes: [roleInput.workers[0], { provider: 'gateway-a', model: 'strong' }],
+    outcomes: [complete(firstReport), complete(pass), complete(pass)],
+  })
+  assert.equal((await executePlan(authorizedWithoutOtherCandidate.ctx, authorizedWithoutOtherCandidate.parent, configured, new AbortController().signal)).status, 'approved')
+})
+
 test('worker failure waits for in-flight peer and keeps the peer candidate unapproved', { timeout: 3000 }, async () => {
   const peer = deferred(), firstDisposed = deferred()
   const secret = 'sk-' + 'fakecredentialonlyfortests12345'
@@ -590,7 +643,7 @@ test('real SDK exposes execution only with native dependencies and validates its
     fibers.push(await ctx.plugin(SystemPrompt, {}))
     fibers.push(await ctx.plugin(ToolsService))
     fibers.push(await ctx.plugin(nativeExecutor))
-    fibers.push(await ctx.plugin(supervisor, roleInput))
+    fibers.push(await ctx.plugin(supervisor, autoRoles))
     assert.ok(ctx.tools.get('multimodel_plan'))
     assert.equal(ctx.tools.get('multimodel_execute'), undefined)
     const dependencies = await ctx.plugin({
@@ -621,7 +674,7 @@ test('real SDK exposes execution only with native dependencies and validates its
     assert.equal(value.tasks[0].attempts[0].status, 'revise')
     assert.deepEqual(validateJsonSchemaValue(definition.output.schema, value), [])
     const previewBatch = await ctx.tools.execute({
-      calls: [{ type: 'tool-call', id: 'f05a-plan', name: 'multimodel_plan', arguments: JSON.stringify(parallelInput) }],
+      calls: [{ type: 'tool-call', id: 'f05b-plan', name: 'multimodel_plan', arguments: JSON.stringify(autoInput) }],
       signal,
     })
     const preview = previewBatch.results[0].result
@@ -629,7 +682,7 @@ test('real SDK exposes execution only with native dependencies and validates its
     assert.deepEqual(preview.value.batches, parallelPlan.batches)
     let parallel
     try {
-      parallel = definition.execute(parallelInput, { agent: f.parent, signal })
+      parallel = definition.execute(autoInput, { agent: f.parent, signal })
       await parallelStarted.promise
       // Separate root sessions may still share the workspace: one plan lock.
       await assert.rejects(definition.execute(input, { agent: { ...f.parent, id: 'another-root' }, signal }), /active multi-model execution/)
@@ -638,6 +691,8 @@ test('real SDK exposes execution only with native dependencies and validates its
       assert.equal(parallelValue.status, 'approved')
       assert.deepEqual(validateJsonSchemaValue(definition.output.schema, parallelValue), [])
       assert.deepEqual(parallelValue.tasks.map(row => row.batchId), ['batch-1', 'batch-1', 'batch-2'])
+      assert.deepEqual(parallelValue.tasks.map(row => row.routing.mode), ['auto', 'auto', 'auto'])
+      assert.deepEqual(parallelValue.tasks.map(row => row.worker.id), ['code', 'research', 'research'])
     } finally {
       pending.resolve(complete(firstReport))
       await parallel?.catch(() => {})

@@ -78,6 +78,80 @@ test('ordered preview preserves multiline Chinese, code, and assigned provider r
   assert.deepEqual(preparePlan(input, normalizeConfig(roleInput)), plan)
 })
 
+const capabilityRoles = {
+  ...roleInput,
+  workers: [
+    { ...roleInput.workers[0], capabilities: ['coding', 'testing'], maxDifficulty: 'standard', priority: 0 },
+    { ...roleInput.workers[1], capabilities: ['research', 'documentation'], maxDifficulty: 'complex', priority: 10 },
+    { id: 'light-first', provider: 'gateway-c', model: 'light-1', capabilities: ['coding'], maxDifficulty: 'simple', priority: 20 },
+    { id: 'light-preferred', provider: 'gateway-c', model: 'light-2', capabilities: ['coding', 'general'], maxDifficulty: 'simple', priority: 10 },
+    { id: 'light-tie', provider: 'gateway-d', model: 'light-3', capabilities: ['coding'], maxDifficulty: 'simple', priority: 10 },
+  ],
+}
+const auto = (taskType, difficulty) => ({ ...task, worker: 'auto', taskType, difficulty })
+
+test('configured capabilities are explicit, validated and not inferred from model name', () => {
+  const old = modelStatus(normalizeConfig(roleInput))
+  assert.deepEqual(old.workers.map(w => ({ capabilities: w.capabilities, maxDifficulty: w.maxDifficulty, priority: w.priority })),
+    Array(2).fill({ capabilities: [], maxDifficulty: 'standard', priority: 50 }))
+  const config = normalizeConfig(capabilityRoles)
+  const status = modelStatus(config)
+  status.workers[0].capabilities.push('research')
+  assert.deepEqual(config.workers[0].capabilities, ['coding', 'testing'])
+  for (const patch of [
+    { capabilities: ['unknown'] }, { capabilities: ['coding', 'coding'] },
+    { capabilities: 'coding' }, { capabilities: null }, { maxDifficulty: 'expert' },
+    { maxDifficulty: null }, { priority: -1 }, { priority: 101 }, { priority: 0.5 }, { priority: '10' },
+    { id: 'auto' },
+  ]) {
+    assert.throws(() => normalizeConfig({ ...roleInput, workers: [{ ...roleInput.workers[0], ...patch }] }),
+      /capabilities|maxDifficulty|priority|reserved/)
+  }
+  assert.throws(() => preparePlan({ ...input, tasks: [auto('coding', 'simple')] }, normalizeConfig(roleInput)), /no configured Worker/)
+})
+
+test('automatic routing matches capability, picks smallest adequate declared tier, then priority and stable order', () => {
+  const config = normalizeConfig(capabilityRoles)
+  const args = { ...input, tasks: [auto('coding', 'simple'), auto('coding', 'standard'), auto('research', 'complex'), auto('testing', 'simple')] }
+  const preview = preparePlan(args, config)
+  assert.deepEqual(preview.tasks.map(t => t.worker.id), ['light-preferred', 'code', 'research', 'code'])
+  assert.deepEqual(preview.tasks[0].routing.eligibleWorkers, ['light-preferred', 'light-tie', 'light-first', 'code'])
+  assert.equal(preview.tasks[0].routing.mode, 'auto')
+  assert.equal(preview.tasks[0].routing.taskType, 'coding')
+  assert.equal(preview.tasks[0].routing.difficulty, 'simple')
+  assert.match(preview.tasks[0].routing.reason, /smallest adequate/)
+  assert.deepEqual(preview.tasks[0].worker, { id: 'light-preferred', provider: 'gateway-c', model: 'light-2' })
+  assert.deepEqual(preparePlan(args, config), preview)
+  assert.throws(() => preparePlan({ ...input, tasks: [auto('coding', 'complex')] }, config), /no configured Worker/)
+  assert.throws(() => preparePlan({ ...input, tasks: [auto('analysis', 'simple')] }, config), /no configured Worker/)
+})
+
+test('manual routing is backward compatible and classified manual override must meet capability constraints', () => {
+  const config = normalizeConfig(capabilityRoles)
+  const preview = preparePlan({ ...input, tasks: [task, { ...auto('coding', 'simple'), worker: 'code' }] }, config)
+  assert.deepEqual(preview.tasks.map(t => t.routing.mode), ['manual', 'manual'])
+  assert.equal(preview.tasks[0].routing.taskType, undefined)
+  assert.equal(preview.tasks[1].worker.id, 'code')
+  assert.deepEqual(preview.tasks[1].routing.eligibleWorkers, ['light-preferred', 'light-tie', 'light-first', 'code'])
+  assert.throws(() => preparePlan({ ...input, tasks: [{ ...auto('coding', 'simple'), worker: 'research' }] }, config), /does not match/)
+  assert.throws(() => preparePlan({ ...input, tasks: [{ ...auto('coding', 'complex'), worker: 'code' }] }, config), /does not match/)
+  assert.throws(() => preparePlan({ ...input, tasks: [{ ...auto('coding', 'simple'), worker: 'lead' }] }, config), /configured worker/)
+  assert.throws(() => preparePlan({ ...input, tasks: [{ ...auto('coding', 'simple'), worker: 'code' }] }, normalizeConfig(roleInput)), /does not match/)
+})
+
+test('automatic routing fails closed for absent, invalid or credential-like classification without echoing raw values', () => {
+  const config = normalizeConfig(capabilityRoles)
+  const secret = 'sk-' + 'fakecredentialonlyfortests12345'
+  for (const malformed of [
+    { ...task, worker: 'auto' },
+    auto('coding', undefined), auto(undefined, 'standard'), auto('coding', 'high'), auto('code', 'simple'),
+    auto(null, 'simple'), auto(secret, 'simple'), { ...task, taskType: 'coding' },
+  ]) {
+    assert.throws(() => preparePlan({ ...input, tasks: [malformed] }, config),
+      error => /taskType and difficulty/.test(error.message) && !error.message.includes(secret))
+  }
+})
+
 test('parallel schedule is opt-in, contiguous, bounded and allows shared reads', () => {
   const roles = normalizeConfig(roleInput)
   assert.equal(modelStatus(roles).maxParallel, 2)
@@ -169,6 +243,17 @@ test('real DSH SDK validates configuration, status and preview, including failed
     assert.equal(unknown.isError, true)
     const missing = await call('multimodel_plan', { ...input, tasks: [{ ...task, scope: undefined }] })
     assert.equal(missing.isError, true)
+    const legacyPlugin = fibers.pop()
+    await legacyPlugin.dispose()
+    fibers.push(await ctx.plugin(supervisor, capabilityRoles))
+    const richStatus = await call('multimodel_status', {})
+    assert.equal(richStatus.isError, false)
+    assert.deepEqual(richStatus.value.workers[0].capabilities, ['coding', 'testing'])
+    const classified = { ...input, tasks: [auto('coding', 'simple'), auto('research', 'complex')] }
+    const routed = await call('multimodel_plan', classified)
+    assert.equal(routed.isError, false)
+    assert.deepEqual(routed.value, preparePlan(classified, normalizeConfig(capabilityRoles)))
+    assert.equal((await call('multimodel_plan', { ...input, tasks: [auto('analysis', 'complex')] })).isError, true)
   } finally {
     for (const fiber of fibers.reverse()) await fiber.dispose()
   }

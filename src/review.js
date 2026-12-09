@@ -56,6 +56,7 @@ export function taskReviewPrompt(plan, task, report, handoffs, feedback) {
     goal: plan.goal,
     overallAcceptance: plan.acceptance,
     task: { id: task.id, title: task.title, instruction: task.instruction, scope: task.scope, criteria: task.criteria,
+      ...(task.routing.taskType ? { taskType: task.routing.taskType, difficulty: task.routing.difficulty } : {}),
       ...(task.parallelGroup ? { parallelGroup: task.parallelGroup, readPaths: task.readPaths, writePaths: task.writePaths } : {}) },
     candidateReport: report,
     previousApprovedHandoffs: handoffs,
@@ -69,6 +70,7 @@ export function integrationReviewPrompt(plan, handoffs) {
     overallAcceptance: plan.acceptance,
     tasks: plan.tasks.map(task => ({
       id: task.id, title: task.title, instruction: task.instruction, scope: task.scope, criteria: task.criteria,
+      ...(task.routing.taskType ? { taskType: task.routing.taskType, difficulty: task.routing.difficulty } : {}),
       ...(task.parallelGroup ? { parallelGroup: task.parallelGroup, readPaths: task.readPaths, writePaths: task.writePaths } : {}),
     })),
     approvedHandoffs: handoffs,

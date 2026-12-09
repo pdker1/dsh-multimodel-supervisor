@@ -5,7 +5,7 @@ DeepSeek Harness multi-model collaboration, independent review and supervised ex
 
 目标：主模型拆解任务，小模型执行，强模型独立审查；审核拒绝后自动返工，并支持受控并行、智能模型选择、成本记录和可视化管理。
 
-**当前阶段 F05a：明确独立且声明路径无冲突的任务受控并行。** F01–F04b 的入口、预览、原生执行、独立审核和有限返工继续可用；同时运行多个 Worker 的前提是明确分组并通过读写路径冲突校验。每批完成后顺序审核和返工，整批通过才开始下一批。
+**当前阶段 F05b：按任务类型和难度选择配置中的执行模型。** F01–F05a 的工具入口、规划、执行、审查、有限返工和受控并行继续可用；Lead 可显式指定 Worker，也可让插件根据声明能力确定性地自动选择，并在预览及执行结果中查看选择依据。
 
 ### 适用版本
 
@@ -33,13 +33,31 @@ npm test
 将 [模型角色示例](examples/model-roles.patch.yml) 中的配置条目合并到当前 DSH profile 的 `cordis.patch.yml`，保留原有条目。示例 ID 都是占位符，请替换为你在 DSH 模型设置中实际配置的 provider/model。
 
 - Lead：指定强模型。
-- Worker：可以配置多种较小的模型，按唯一小写别名分配任务。
+- Worker：可以配置多种较小的模型，按唯一小写别名分配任务；`lead`、`reviewer`、`auto` 为保留别名。
 - Reviewer：默认使用 Lead 的模型路由；配置另一组 provider/model 时使用独立强模型路由。
 - Worker 的模型路由不得与 Lead 或 Reviewer 相同。`maxTasks` 默认 6，可配置为 1–12。
 - `maxRevisions` 默认 2，可配置为 0–5；按每项任务计算额外返工次数（默认最多执行 3 次，包括首次执行）。设为 0 禁用自动返工；主模型不能从工具入参增加额度。
 - `maxParallel` 默认 2，可配置为 1–4，限制每批同时启动的 Worker 数量；设为 1 强制串行。无显式分组的原有任务仍串行，模型不能从工具入参提高并发上限。原生 DSH 子智能体容量限制仍然有效。
 
 调用 `multimodel_status` 检查角色配置。它返回的 `ready` 仅表示本插件配置齐全，不证明模型服务在线。
+
+### 模型能力与自动路由
+
+在每个 Worker 的配置中可以添加：
+
+| 配置字段 | 含义 |
+| --- | --- |
+| `capabilities` | 支持的任务类型列表，允许 coding（编码）、testing（测试）、research（资料研究）、documentation（文档）、analysis（分析）、general（通用）。默认空数组，即不参加自动路由，手动模式继续可用。general 不是所有类型的通配符。 |
+| `maxDifficulty` | 声明可承担的最高难度：simple、standard（默认）、complex。 |
+| `priority` | 同一适配难度等级内的用户偏好，整数 0–100，越小越优先，默认 50。 |
+
+例如配置中可设一个轻量 coding Worker 为 simple、另一个 coding Worker 为 standard；资料或文档 Worker 则配置对应类型。能力、难度和偏好均为用户声明，并非从模型名称、参数规模、实时表现或市场价格推断。
+
+Lead 根据用户需求判断任务类型与难度，将任务的 `worker` 设为 `"auto"`，并明确提供 `taskType` 与 `difficulty`。例如 `"worker": "auto", "taskType": "coding", "difficulty": "simple"`。路由先筛选任务类型匹配且最高难度足够的配置 Worker，再从小到大排列最高难度，从低到高排列 priority，最后按配置顺序稳定排序并选第一项；没有适配模型则拒绝计划，交给 Lead 拆解或调整。不会为了低价格或快速度而虚报能力，也不会把 Lead/Reviewer 自动当作 Worker。
+
+旧版显式指定别名的计划不需要分类字段。如果同时提供任务类型及难度，显式指定的 Worker 也必须满足声明能力，不能绕过校验。自动模式与带分类的手动模式都必须填写两个分类字段；不识别的标签、超限或错误配置均会拒绝。
+
+预览中的 `worker` 是选出的实际路由（id/provider/model），`routing` 显示 manual/auto、已分类时的任务类型、难度及按规则排序的候选别名、选择理由；候选列表只表示**配置适配**，不是已授权或在线列表。应先核实预览，再将相同原始参数传给执行工具；配置发生变化时重新预览。执行前仍会预检所有实际使用的模型及 Reviewer 的 DSH 会话授权和路由；已选模型不可用或未授权时停止整个计划，绝不静默替换为其他模型。返工继续使用已选 Worker，独立审核模型不受路由规则改变。
 
 再调用 `multimodel_plan` 预览任务，入参示例：
 
@@ -59,7 +77,7 @@ npm test
 }
 ```
 
-成功时返回 `status: "preview"`、按顺序分配的实际角色路由和 `batches`（预定的执行批次）；缺少必须字段、未知别名、超限或冲突的模型配置将报错。
+成功时返回 `status: "preview"`、按顺序分配的实际角色路由、每项 `routing` 和 `batches`（预定的执行批次）；缺少必须字段、未知别名、超限或冲突的模型配置将报错。若希望自动选择模型，可将示例中的 worker 改为 auto 并增加任务类型和难度字段。
 
 ### 显式独立任务并行
 
@@ -114,7 +132,7 @@ npm test
 
 - `status: "approved"`：每项审核及最终整体验收给出符合证据规则的通过结论（`reviewRequired: false`）。
 - `status: "needs_lead"`：工作或审核未通过、证据不足、存在阻塞或整体验收失败（`reviewRequired: true`）；停止剩余任务并将问题交回主模型。
-- 每项结果的 `attempts` 按顺序记录每轮 `attempt`、执行会话 `sessionId`、独立审核会话 `reviewSessionId`、结构化报告与审核结论、状态及失败原因；任务顶层字段保留最后一轮结果和所属 `batchId`。总体记录 `maxRevisions`、`maxParallel`、预定 `batches` 和 `integration`（若已执行）。审核未通过的候选报告不会交给后续任务；尚未启动的批次仅出现在计划中。
+- 每项结果的 `attempts` 按顺序记录每轮 `attempt`、执行会话 `sessionId`、独立审核会话 `reviewSessionId`、结构化报告与审核结论、状态及失败原因；任务顶层字段保留最后一轮结果、`routing`、实际 `worker` 和所属 `batchId`。总体记录 `maxRevisions`、`maxParallel`、预定 `batches` 和 `integration`（若已执行）。审核未通过的候选报告不会交给后续任务；尚未启动的批次仅出现在计划中。
 
 ### 取消、异常和隐私边界
 
