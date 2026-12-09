@@ -2,10 +2,10 @@
 
 ## 当前状态
 
-- 成员：pdker1；角色：F；当前步骤：F05a（声明无冲突任务的受控并行，PR 已创建并核实）。
+- 成员：pdker1；角色：F；当前步骤：F05b（按声明能力、类型、难度的确定性模型路由，已完成实现及测试，等待 PR 时间门禁）。
 - 目标仓库：`pdker1/dsh-multimodel-supervisor`，目标分支 `main`。成员已明确将项目由初始团队仓库改为个人新仓库；原仓库与 SVG 项目只读。
-- 已完成：F01 [PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)、F02 [PR #2](https://github.com/pdker1/dsh-multimodel-supervisor/pull/2)、F03 [PR #3](https://github.com/pdker1/dsh-multimodel-supervisor/pull/3)、F04a [PR #4](https://github.com/pdker1/dsh-multimodel-supervisor/pull/4)、F04b [PR #5](https://github.com/pdker1/dsh-multimodel-supervisor/pull/5) 已创建并核实；F05a 通过 33 项测试。
-- 下一步：F05b 按能力和任务类型的模型路由，下一条 PR 最早北京时间 2026-12-09 12:23:46，创建前重新核实相关仓库及作者。
+- 已完成：F01 [PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)、F02 [PR #2](https://github.com/pdker1/dsh-multimodel-supervisor/pull/2)、F03 [PR #3](https://github.com/pdker1/dsh-multimodel-supervisor/pull/3)、F04a [PR #4](https://github.com/pdker1/dsh-multimodel-supervisor/pull/4)、F04b [PR #5](https://github.com/pdker1/dsh-multimodel-supervisor/pull/5)、F05a [PR #6](https://github.com/pdker1/dsh-multimodel-supervisor/pull/6) 已创建并核实；F05b 通过 39 项测试。
+- 下一步：F05b PR 最早北京时间 2026-12-09 12:23:46，重新核实相关仓库、作者、时间及分支后创建，回填记录后进入 F05c。
 
 ## F01 — 原生插件入口与最小调用
 
@@ -292,3 +292,42 @@ AI 检查：选择显式分组和声明路径冲突否决，而非推测自然�
 - 本次 PR：[PR #6](https://github.com/pdker1/dsh-multimodel-supervisor/pull/6)，base `p2/f/04b-bounded-revision`，head `p2/f/05a-controlled-parallel`；回读确认 11 项变更文件含 `docs/HANDOFF.md`。
 - 本次 GitHub createdAt：2026-12-09T04:03:46Z（北京时间 12:03:46）。
 - 下一次最早新 PR 时间：2026-12-09T04:23:46Z（北京时间 12:23:46）。F05a PR 核实成功后开始 F05b。
+
+## F05b — 按声明能力与任务难度路由
+
+### Git 与范围
+
+- 分支：`p2/f/05b-capability-routing`；暂定 base：`p2/f/05a-controlled-parallel`；最终目标：`main`。
+- 基线 SHA：`e958639b1ce3b56aae31c969373f13ab1a5fdd3a`，F05a PR #6 已核实并回填，导入真实远端 Git 对象。
+- 实现 SHA（GitHub）：`acf78c552a9a19abc072df8ac8bf98e6b8ddd61b`。
+- 本地实现 SHA：`f92d8274a1930a201433d7e517bf9b62807b0115`；实现树 `379d56f32fa16811d522ccf9c762741dc5e99af0` 与 GitHub 一致。
+- 依赖：[F05a PR #6](https://github.com/pdker1/dsh-multimodel-supervisor/pull/6)，父 PR 合并后核对差异和目标，未向 main 推送或合并。
+- 文件：`src/routing.js`、`src/plan.js`、`src/index.js`、`src/execution.js`、`src/review.js`、`test/plan.test.js`、`test/execution.test.js`、`examples/model-roles.patch.yml`、`README.md`、`package.json`、`docs/HANDOFF.md`。
+
+### 功能与路由约束
+
+- 管理员在 Worker 配置中声明 capabilities（coding/testing/research/documentation/analysis/general）、maxDifficulty（simple/standard/complex，默认 standard）及 priority（整数 0–100，默认 50，越小越优先）。旧 Worker 缺省能力为空，仍可手动选择；新增保留别名 auto。能力均为用户配置，general 非通配符，不依据模型名猜测能力。
+- Lead 按任务风险和复杂程度确定 taskType 与 difficulty，`worker: "auto"` 启用自动路由。先筛选支持类型且最高难度不低于任务难度的 Worker，再按最小足够难度、较低 priority、配置顺序稳定排序，选择第一项。无匹配则拒绝计划（零模型调用），交回 Lead 拆解或调整配置，绝不自动使用 Lead/Reviewer。
+- 手动显式别名继续兼容，不分类时不强制能力标签；显式任务分类时，手动模型同样必须符合能力与难度。错误或缺失分类拒绝，不回显未知原值。
+- `multimodel_status` 显示声明能力；`multimodel_plan` 与 `multimodel_execute` 任务结果暴露实际 worker 路由及 routing（manual/auto、分类、排序候选别名、理由）。同一配置和参数确定性选同一路由；配置改变需重新预览。候选只是配置匹配，不表示授权或在线。
+- 仍在任意执行之前预检所有已选角色和 Reviewer 的原生会话授权/模型路由。自动选择的 Worker 无权限或者不可用时直接失败，不静默换成另一候选。独立 Reviewer 不受路由影响，返工保持同一已选 Worker；受控并行、权限、取消、异常、隐私及最终审核门禁保留。
+- 这一步不是模型质量、延迟或价格评估；未新增外部网络调用、真实模型知识库或 Token/成本统计。真实模型能力需要本人配置并验证，未以自动化测试声称实际能力匹配。
+
+### 测试与证据
+
+| 检查 | 真实命令 | 结果 |
+| --- | --- | --- |
+| 语法 | Node v24.23.0 分别 `--check src/*.js` 的 7 个 JS 文件 | 通过 |
+| 全量回归与路由 | Node 24 `--test` | **39 项通过、0 失败**（较 F05a 新增 6 项）；声明配置校验、难度/优先级/稳定顺序、手动兼容、无匹配及错误分类、安全预检、并行与返工结果 |
+| 实际 SDK schema | `tools.execute` 真实 status/plan，`validateJsonSchemaValue` 执行结果 | 自动路由预览、执行返回结构均通过；保留并行与执行锁测试 |
+| 打包 | `npm pack --dry-run --ignore-scripts --json` | 通过，11 项文件含 routing.js；未发布 |
+| Git 暂存检查 | `git diff --cached --check` | 通过 |
+| 真实 DSH 客户端与模型 API | 未执行 | SDK 固定版本 0.2.2-rc.5，模型执行边界使用可控测试替身，无真实质量或价格评测 |
+
+AI 检查：能力声明缺省为空防止未知模型被自动选中；明确同难度偏好并稳定决胜，禁止静默 fallback 避免模型发送范围改变；用同一 Worker 返工回归验证审核职责不变。待本人确认：阅读 `src/routing.js` 和 README 配置，Node 24 回归运行，最终真实宿主配置两种以上模型并核查不同类型任务实际使用的路由与审核会话。
+
+### PR 时间与续接
+
+- 上一 PR [#6](https://github.com/pdker1/dsh-multimodel-supervisor/pull/6) 真实创建时间 2026-12-09T04:03:46Z（北京时间 12:03:46）。
+- F05b 最早新 PR 时间：2026-12-09T04:23:46Z（北京时间 12:23:46）；创建前重查三个相关仓库本人全状态 PR、作者、真实时间和 base/head，防止重复或提前创建。
+- 本次 PR：尚未创建（时间门禁），实现与验证完成；成功创建、回读及回填后才继续 F05c Token 用量和成本记录。
