@@ -2,10 +2,10 @@
 
 ## 当前状态
 
-- 成员：pdker1；角色：F；当前步骤：F04b（有上限返工、取消、异常与隐私边界，PR 已创建并核实）。
+- 成员：pdker1；角色：F；当前步骤：F05a（声明无冲突任务的受控并行，已完成实现及测试，等待 PR 时间门禁）。
 - 目标仓库：`pdker1/dsh-multimodel-supervisor`，目标分支 `main`。成员已明确将项目由初始团队仓库改为个人新仓库；原仓库与 SVG 项目只读。
-- 已完成：F01 [PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)、F02 [PR #2](https://github.com/pdker1/dsh-multimodel-supervisor/pull/2)、F03 [PR #3](https://github.com/pdker1/dsh-multimodel-supervisor/pull/3)、F04a [PR #4](https://github.com/pdker1/dsh-multimodel-supervisor/pull/4) 已创建并核实；F04b 通过 23 项测试。
-- 下一步：F05a 无冲突任务的受控并行；下一条 PR 最早北京时间 2026-12-09 11:13:57，创建之前重新核实相关仓库及作者。
+- 已完成：F01 [PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)、F02 [PR #2](https://github.com/pdker1/dsh-multimodel-supervisor/pull/2)、F03 [PR #3](https://github.com/pdker1/dsh-multimodel-supervisor/pull/3)、F04a [PR #4](https://github.com/pdker1/dsh-multimodel-supervisor/pull/4)、F04b [PR #5](https://github.com/pdker1/dsh-multimodel-supervisor/pull/5) 已创建并核实；F05a 通过 33 项测试。
+- 下一步：F05a PR 最早北京时间 2026-12-09 11:13:57；重新核实相关仓库、作者、时间及分支状态后创建，回填 PR 记录后才开始 F05b。
 
 ## F01 — 原生插件入口与最小调用
 
@@ -251,3 +251,42 @@ AI 检查：采用明确的有限状态转换，避免把任何模型错误都�
 - 本次 PR：[PR #5](https://github.com/pdker1/dsh-multimodel-supervisor/pull/5)，base `p2/f/04a-independent-review`，head `p2/f/04b-bounded-revision`；回读确认 11 项变更文件含 `docs/HANDOFF.md`。
 - 本次 GitHub createdAt：2026-12-09T02:53:57Z（北京时间 10:53:57）。
 - 下一次最早新 PR 时间：2026-12-09T03:13:57Z（北京时间 11:13:57）。F04b PR 核实成功后开始 F05a。
+
+## F05a — 显式独立任务受控并行
+
+### Git 与范围
+
+- 分支：`p2/f/05a-controlled-parallel`；暂定 base：`p2/f/04b-bounded-revision`；最终目标：`main`。
+- 基线 SHA：`89c1f661c1ac6e5705abc34898c6c13fe4e217ca`，F04b PR #5 已核实并回填，导入真实远端 Git 对象。
+- 实现 SHA（GitHub）：`07bbac1f459d32ee96ae2eb950e36e15e79183e5`。
+- 本地实现 SHA：`f12b1fd1dd5f665d42585e0d69036e6b5e171604`；实现树 `2bae237975d755f3c59fd20f8cfee61e5a351f9d` 与 GitHub 完全一致。
+- 依赖：[F04b PR #5](https://github.com/pdker1/dsh-multimodel-supervisor/pull/5)，父 PR 合并后核对差异和目标。未向 main 直接推送或合并。
+- 文件：`src/schedule.js`、`src/plan.js`、`src/execution.js`、`src/index.js`、`src/review.js`、`test/execution.test.js`、`test/plan.test.js`、`README.md`、`package.json`、`examples/model-roles.patch.yml`、`docs/HANDOFF.md`。
+
+### 功能与执行屏障
+
+- 管理员配置 `maxParallel` 1–4，缺省 2；无分组任务仍逐项串行。Lead 明确声明相邻独立 `parallelGroup`，同时给出完整 `readPaths`、`writePaths`。若不确定依赖或共享资源，不分组。超出并发阈值的组顺序拆批，预览返回 `batches`；执行时重建调度，不信任外部生成的批次。
+- 保守规范化工作区相对路径，拒绝通配符、歧义路径、设备名、根/绝对路径、目录穿越、重复声明；大小写无关，祖先/子路径视为重叠。只读/只读共享允许，写/读与写/写冲突拒绝整个计划，确保任何任务启动前校验，即使冲突在靠后的组中。
+- 同批 Worker 原生 spawn 激活并发启动，接收相同的前批已批准交接数据；`Promise.allSettled` 等到全批结果和释放完成，再按计划顺序单项独立审核和有限返工。只有整批批准后按计划顺序交接进入后批；最终整体验收仍强制。
+- 已启动 Worker 失败：等其它已启动 Worker 清理后标记未审核候选，停止后续批次；审核失败则不再审剩余候选、不进入后批。用户取消或任一 native AbortError 时向同批传播取消，等全部已得到句柄的释放；原生创建/释放阻塞仍无法保证即时停止。
+- 插件实例执行锁覆盖各根会话，避免同一实例多个计划互相写。但不能阻止宿主其它工具或外部进程。已核对固定版本 `@deepseek-ai/dsh-subagent` manager 的 root capacity pool 与 `maxActiveSubagents` 限制；不绕过原生容量，容量不足导致当前批次失败。
+- 路径冲突为词法声明级检查，不是硬性文件沙箱，无法识别软/硬链接、未知共享资源和模型越界；仅对明确独立且声明完整任务启用。原生权限仍生效。失败取消不自动回滚，应检查工作区。README 提供配置、两任务示例、返回语义和这些限制。
+
+### 测试与证据
+
+| 检查 | 真实命令 | 结果 |
+| --- | --- | --- |
+| 语法 | Node v24.23.0 分别 `--check src/*.js` 的 6 个 JS 文件 | 通过 |
+| 全量回归及调度边界 | Node 24 `--test` | **33 项通过、0 失败**；新增 10 项测试：延迟响应真实交错、乱序完成和延迟释放屏障、上限 1/2/4、分组拆批、前后交接顺序、冲突和路由预检、失败清理、审核失败停止、取消传播、路径歧义和共享只读 |
+| 真实 SDK 注册和 canonical schema | 同一 SDK 的 `tools.execute` 预览及 `validateJsonSchemaValue` | 并行计划/执行返回结构校验成功，另一个根会话执行被活动计划锁拒绝 |
+| 打包 | `npm pack --dry-run --ignore-scripts --json` | 通过，10 项文件含 schedule.js；未发布 |
+| Git 暂存检查 | `git diff --cached --check` | 通过 |
+| 实际 DSH 客户端与模型 API | 未执行 | 真实 SDK 和与具体接口匹配的可控模型执行替身；没有声称测得真实 API 加速、实际文件隔离或真实 LLM 工作效果 |
+
+AI 检查：选择显式分组和声明路径冲突否决，而非推测自然语言 scope 即独立；原生 SDK 支持每根共享容量池，保留宿主限制。验证所有在途 Worker 清理完才允许审核和解锁，修正了单任务批次继续透传原始取消 signal 的回归。待本人确认：阅读 `src/schedule.js`、`src/execution.js` 的批次与清理边界，Node 24 执行回归，最终真实 DSH 运行两个不冲突模型任务、观察独立会话与审核时序并复查实际文件。
+
+### PR 时间与续接
+
+- 上一 PR [#5](https://github.com/pdker1/dsh-multimodel-supervisor/pull/5) 真实创建时间 2026-12-09T02:53:57Z（北京时间 10:53:57）。
+- F05a 最早新 PR 时间为 2026-12-09T03:13:57Z（北京时间 11:13:57）；创建前重新查询三个相关仓库的本人全状态 PR、账号、时间、base/head，防止重复或提前创建。
+- 本次 PR：尚未创建（时间门禁）；实现与测试完成。成功创建、回读及回填之后才开始 F05b 按能力和任务类型的模型路由。
