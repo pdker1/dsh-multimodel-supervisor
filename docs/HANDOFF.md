@@ -2,10 +2,10 @@
 
 ## 当前状态
 
-- 成员：pdker1；角色：F；当前步骤：F04b（有上限返工、取消、异常与隐私边界，已完成实现及测试，等待 PR 时间门禁）。
+- 成员：pdker1；角色：F；当前步骤：F04b（有上限返工、取消、异常与隐私边界，PR 已创建并核实）。
 - 目标仓库：`pdker1/dsh-multimodel-supervisor`，目标分支 `main`。成员已明确将项目由初始团队仓库改为个人新仓库；原仓库与 SVG 项目只读。
 - 已完成：F01 [PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)、F02 [PR #2](https://github.com/pdker1/dsh-multimodel-supervisor/pull/2)、F03 [PR #3](https://github.com/pdker1/dsh-multimodel-supervisor/pull/3)、F04a [PR #4](https://github.com/pdker1/dsh-multimodel-supervisor/pull/4) 已创建并核实；F04b 通过 23 项测试。
-- 下一步：在北京时间 2026-12-08 21:08:56 之后重新核实各相关仓库最新真实 PR、账号、20 分钟间隔及分支状态，创建 F04b PR；核实成功并填写 PR 记录后才进入 F05a。
+- 下一步：F05a 无冲突任务的受控并行；下一条 PR 最早北京时间 2026-12-09 11:13:57，创建之前重新核实相关仓库及作者。
 
 ## F01 — 原生插件入口与最小调用
 
@@ -248,4 +248,6 @@ AI 检查：采用明确的有限状态转换，避免把任何模型错误都�
 
 - 上一 PR [#4](https://github.com/pdker1/dsh-multimodel-supervisor/pull/4) 的真实创建时间为 2026-12-08T12:48:56Z（北京时间 20:48:56）。
 - F04b PR 最早时间为 2026-12-08T13:08:56Z（北京时间 21:08:56）；创建前重新读取相关仓库全状态 PR 并验证最新时间、账号、base/head，避免重复或提前创建。
-- 本次 PR：尚未创建（时间门禁），已完成实现与测试；记录实际 PR URL、createdAt 和 changed files 后才开始 F05a，下一步为无冲突任务的受控并行。
+- 本次 PR：[PR #5](https://github.com/pdker1/dsh-multimodel-supervisor/pull/5)，base `p2/f/04a-independent-review`，head `p2/f/04b-bounded-revision`；回读确认 11 项变更文件含 `docs/HANDOFF.md`。
+- 本次 GitHub createdAt：2026-12-09T02:53:57Z（北京时间 10:53:57）。
+- 下一次最早新 PR 时间：2026-12-09T03:13:57Z（北京时间 11:13:57）。F04b PR 核实成功后开始 F05a。
