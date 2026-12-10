@@ -5,7 +5,7 @@ DeepSeek Harness multi-model collaboration, independent review and supervised ex
 
 目标：主模型拆解任务，小模型执行，强模型独立审查；审核拒绝后自动返工，并支持受控并行、智能模型选择、成本记录和可视化管理。
 
-**当前阶段 F05d：原生 Web 管理面板。** F01–F05c 的入口、规划、执行、审查、有限返工、受控并行、模型路由、Token 用量及成本估算继续可用；新增可视化工具卡片、当前会话最近执行的只读查询与可回放展示数据。
+**当前阶段 F05e：可复现包验收与交付。** F01–F05d 的入口、规划、执行、审查、有限返工、受控并行、模型路由、Token 用量、成本估算及可视化管理继续可用。新增离线包验收脚本、隔离 profile 安装/卸载检查脚本和真实模型协作演示指南；完整宿主及实际模型联调须单独确认、当前未完成。
 
 ### 适用版本
 
@@ -18,7 +18,10 @@ DeepSeek Harness multi-model collaboration, independent review and supervised ex
 npm ci
 npm run check
 npm test
+npm run verify:bundle
 ```
+
+`verify:bundle` 实际打包、解包并验证压缩包中的 host/client 入口，使用本地已安装的真实 SDK 完成 ping/status/plan、卸载及 React SSR；不联网、不调用模型、不修改宿主配置。成功输出本地 `.acceptance/` 压缩包路径。更多安装/卸载步骤、可复现真实模型演示及未完成的人工验收项见 [最终验收指南](docs/ACCEPTANCE.md)。完整 DSH CLI 及模型 API 测试不能由 SDK 或浏览器合成数据测试替代。
 
 宿主在安装此目录后，开启会话并明确请求「调用 multimodel_ping」，预期工具返回：
 
