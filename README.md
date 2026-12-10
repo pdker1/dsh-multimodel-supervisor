@@ -5,7 +5,7 @@ DeepSeek Harness multi-model collaboration, independent review and supervised ex
 
 目标：主模型拆解任务，小模型执行，强模型独立审查；审核拒绝后自动返工，并支持受控并行、智能模型选择、成本记录和可视化管理。
 
-**当前阶段 F05c：原生 Token 用量与配置单价成本估算。** F01–F05b 的入口、规划、执行、审查、有限返工、受控并行和模型路由继续可用；新增子会话真实用量事件计量、按任务轮次/角色/模型汇总与当前会话最近执行查询。
+**当前阶段 F05d：原生 Web 管理面板。** F01–F05c 的入口、规划、执行、审查、有限返工、受控并行、模型路由、Token 用量及成本估算继续可用；新增可视化工具卡片、当前会话最近执行的只读查询与可回放展示数据。
 
 ### 适用版本
 
@@ -149,6 +149,19 @@ Lead 根据用户需求判断任务类型与难度，将任务的 `worker` 设�
 价格表中的每一项需提供已配置 Worker 或 Reviewer 的 exact provider/model、`inputPerMillion`（未缓存输入）和 `outputPerMillion`（输出）；可选 `cacheReadPerMillion`、`cacheWritePerMillion`。统一计价币种，允许明确的零单价；未配置的价格不视为零。示例配置文件的价格结构是占位模板，请按实际服务商账单填值。
 
 估算公式：（未缓存输入 × 输入单价 + 输出 × 输出单价 + 缓存读 × 读单价 + 缓存写 × 写单价）÷ 1,000,000。仅计入路由已确认、需要的单价齐全且已报告计数一致的调用；`estimatedCost` 仅代表可估算部分，`pricedCalls` 表示估算覆盖的事件数，`costCoverage` 为 estimated / partial / unknown。SDK 未报告精确总计时费用仅为已知计数估算，覆盖标为 partial。以双精度浮点估算，不包含额外服务费、阶梯价及折扣，不是实际扣款或硬预算上限。真实价格和账单应以使用的服务商为准。
+
+### Web 管理面板（F05d）
+
+在支持本插件客户端模块的 DSH Web 界面，请求主模型「调用 `multimodel_dashboard` 查看本会话管理面板」。该工具无入参、无模型调用、无文件写入，只读当前会话的角色配置与最近一次执行的观察数据。新增原生 `tool.call.toolview` 卡片：
+
+- **模型角色**：Lead、Worker、Reviewer 实际配置路由、能力、并行与返工上限；配置有效不等于 API 已连通。
+- **任务与审核**：任务按批次排列，显示任务范围与路由，按状态筛选，展开执行/独立审核轮次、摘要及有限问题/证据，显示最终整体验收。取消或尚未完成的任务不推断为已通过。
+- **用量与成本**：已报告 Token、估算费用及覆盖状态，按模型、角色、任务查看；未知用量或未知价格不显示为零。
+- `multimodel_status`、`multimodel_plan`、`multimodel_execute`、`multimodel_usage` 也拥有对应原生卡片，保存版本化精简 `presentationMeta` 供原生结果记录回放；旧记录、失败或不支持的元数据回退到提示和宿主原生记录入口。非 Web 客户端使用文本展示，原工具的 canonical 结果保持兼容。
+
+客户端入口 `./client` 使用 DSH 0.2.2-rc.5 的 `dsh.client` 模块及 `@deepseek-ai/dsh-client-ui-tool` 原生插槽，沿用宿主 React 和主题，并不创建额外网页服务。面板不编辑配置、不发起执行、不批准工具权限、不取消任务；仍从 profile、会话命令和 DSH 原生操作完成这些动作。只保留当前 live 会话最近一次执行的内存快照；不扫描历史会话、不保存完整任务报告。展示层仅限必要字段、长度和条数，凭据样式文本脱敏，具体完整记录仍由原生 DSH 管理。不是完整 DLP。
+
+已采用真实 React 组件、真实 SDK、受控模型替身及合成数据浏览器预览验证；完整 DSH Web 宿主加载和真实模型端到端调用仍待 F05e 验收。参考 [工具编写](https://deepseek-harness.github.io/deepseek-harness/en/reference/cookbook/adding-a-tool) 与 [客户端模块](https://deepseek-harness.github.io/deepseek-harness/en/reference/subsystems/client-modules)。
 
 ### 取消、异常和隐私边界
 

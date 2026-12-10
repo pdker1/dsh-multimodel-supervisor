@@ -258,6 +258,7 @@ test('actual DSH SessionStore events feed usage for each Worker, revision, revie
     }))
     const definition = ctx.tools.get('multimodel_execute')
     const usageTool = ctx.tools.get('multimodel_usage')
+    const dashboardTool = ctx.tools.get('multimodel_dashboard')
     const signal = new AbortController().signal
     const statusTool = ctx.tools.get('multimodel_status')
     const status = await statusTool.execute({}, { signal })
@@ -265,6 +266,7 @@ test('actual DSH SessionStore events feed usage for each Worker, revision, revie
     assert.deepEqual(status.modelPrices, pricing.modelPrices)
     assert.deepEqual(validateJsonSchemaValue(statusTool.output.schema, status), [])
     assert.equal((await usageTool.execute({}, { agent: parent, signal })).found, false)
+    assert.equal((await dashboardTool.execute({}, { agent: parent, signal })).status, 'none')
     const result = await definition.execute(planInput, { agent: parent, signal })
     assert.equal(result.status, 'approved')
     assert.equal(result.usage.observerEnabled, true)
@@ -285,6 +287,13 @@ test('actual DSH SessionStore events feed usage for each Worker, revision, revie
     assert.deepEqual(latest.usage, result.usage)
     assert.deepEqual(validateJsonSchemaValue(usageTool.output.schema, latest), [])
     assert.equal((await usageTool.execute({}, { agent: { session: otherSession }, signal })).found, false)
+    const dashboard = await dashboardTool.execute({}, { agent: parent, signal })
+    assert.equal(dashboard.status, 'approved')
+    assert.equal(dashboard.tasks[0].attempts.length, 2)
+    assert.equal(dashboard.audit.review.decision, 'approved')
+    assert.equal(dashboard.usage.totals.accountedTokens, result.usage.totals.tokens.accountedTokens)
+    assert.deepEqual(validateJsonSchemaValue(dashboardTool.output.schema, dashboard), [])
+    assert.equal((await dashboardTool.execute({}, { agent: { session: otherSession }, signal })).status, 'none')
     assert.doesNotMatch(JSON.stringify(latest), /private test content/)
     // Cancellation captures a committed output prefix and preserves its
     // usage in the same root session, but cannot imply complete billing.
@@ -294,6 +303,7 @@ test('actual DSH SessionStore events feed usage for each Worker, revision, revie
     await started
     const inFlight = await usageTool.execute({}, { agent: parent, signal })
     assert.equal(inFlight.usage.status, 'running')
+    assert.equal((await dashboardTool.execute({}, { agent: parent, signal })).tasks[0].status, 'unconfirmed')
     controller.abort(new DOMException('Stop', 'AbortError'))
     await rejection
     const cancelled = await usageTool.execute({}, { agent: parent, signal })
@@ -304,6 +314,11 @@ test('actual DSH SessionStore events feed usage for each Worker, revision, revie
     assert.equal(cancelled.usage.totals.costCoverage, 'partial')
     assert.equal(cancelled.usage.activations[0].outcome, 'cancelled')
     assert.deepEqual(validateJsonSchemaValue(usageTool.output.schema, cancelled), [])
+    const stoppedDashboard = await dashboardTool.execute({}, { agent: parent, signal })
+    assert.equal(stoppedDashboard.status, 'cancelled')
+    assert.equal(stoppedDashboard.tasks[0].status, 'unconfirmed')
+    assert.equal(stoppedDashboard.tasks[0].attempts.length, 0)
+    assert.deepEqual(validateJsonSchemaValue(dashboardTool.output.schema, stoppedDashboard), [])
     allowed = false
     await assert.rejects(definition.execute(planInput, { agent: parent, signal }), /not authorized/)
     const failed = await usageTool.execute({}, { agent: parent, signal })

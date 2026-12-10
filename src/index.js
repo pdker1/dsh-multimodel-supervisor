@@ -4,6 +4,7 @@ import { modelStatus, normalizeConfig, preparePlan } from './plan.js'
 import { executePlan } from './execution.js'
 import { DIFFICULTIES, TASK_TYPES } from './routing.js'
 import { UsageMeter } from './usage.js'
+import { currentDashboard, dashboardViewSchema, pendingDashboard, planView, presentDashboard, rolesView, runView, usageView } from './dashboard.js'
 
 export const name = 'multimodel-supervisor'
 export const inject = ['tools']
@@ -227,6 +228,8 @@ export function apply(ctx, input = {}) {
     name: 'multimodel_status',
     description: 'Show user-configured model roles, declared Worker task capabilities, maxDifficulty, priority and limits. ready means role configuration is complete; runtime model availability and capability claims are not verified.',
     parameters: {},
+    presentCall: pendingDashboard('Multi-model roles'),
+    presentResult: presentDashboard('Multi-model roles'),
     output: {
       schema: {
         type: 'object',
@@ -245,6 +248,7 @@ export function apply(ctx, input = {}) {
         },
       },
       render,
+      presentationMeta: (_args, value) => rolesView(value),
     },
     async execute(_args, exec) {
       exec.signal.throwIfAborted()
@@ -256,6 +260,8 @@ export function apply(ctx, input = {}) {
     name: 'multimodel_plan',
     description: 'Preview an ordered multi-model plan and bounded execution batches. Use a configured worker alias, or worker=auto plus taskType and difficulty assessed by the Lead. Auto selects a declared matching capability and smallest adequate difficulty, then lower priority and config order; no matching Worker means revise the plan. Only explicitly independent contiguous parallelGroup tasks with complete readPaths and writePaths declarations may run together; reject overlapping write/read or write/write scopes. Omit group fields for dependent, uncertain, shared-resource or serial tasks. Return a validated preview only; no model calls or writes.',
     parameters: planParameters,
+    presentCall: pendingDashboard('Multi-model plan'),
+    presentResult: presentDashboard('Multi-model plan'),
     output: {
       schema: {
         type: 'object', additionalProperties: false,
@@ -271,6 +277,7 @@ export function apply(ctx, input = {}) {
         },
       },
       render,
+      presentationMeta: (_args, value) => planView(value),
     },
     async execute(args, exec) {
       exec.signal.throwIfAborted()
@@ -282,24 +289,44 @@ export function apply(ctx, input = {}) {
     // One executing plan per plugin instance; distinct parent sessions may
     // share the same workspace, so do not overlap plugin-managed plans.
     let busy = false
-    // Retain only numeric accounting for the current root session's latest
-    // plan, including cancelled executions. No cross-session lookup or disk log.
-    const lastUsage = new WeakMap()
+    // Current-live-session state, bounded projection only (not raw prompts,
+    // reports, or historical Session objects). No cross-session lookup.
+    const lastRuns = new WeakMap()
+    scope.tools.register(defineTool({
+      name: 'multimodel_dashboard',
+      description: 'Show an interactive native Web card of configured roles, latest execution, task batches, independent review excerpts and reported usage. Read-only; never starts models, changes configuration or approves work. In-progress, cancelled and failed runs without a final verdict show unconfirmed tasks.',
+      parameters: {},
+      isConcurrencySafe: () => true,
+      presentCall: pendingDashboard('Multi-model supervisor dashboard'),
+      presentResult: presentDashboard('Multi-model supervisor dashboard'),
+      output: {
+        schema: dashboardViewSchema,
+        render,
+        presentationMeta: (_args, value) => value,
+      },
+      async execute(_args, exec) {
+        exec.signal.throwIfAborted()
+        return currentDashboard(modelStatus(config), lastRuns.get(exec.agent?.session))
+      },
+    }))
     scope.tools.register(defineTool({
       name: 'multimodel_usage',
       description: 'Read the current conversation’s latest delegated-child execution usage, including failed/cancelled plans. Counts come from native Session usage events only; missing data is unknown. Costs are estimates using configured rates, not bills. Root Lead planning, unrelated sessions and unreported provider usage are excluded.',
       parameters: {},
       isConcurrencySafe: () => true,
+      presentCall: pendingDashboard('Multi-model usage'),
+      presentResult: presentDashboard('Multi-model usage'),
       output: {
         schema: {
           type: 'object', additionalProperties: false,
           properties: { found: { type: 'boolean', required: true }, usage: usageSchema, message: string },
         },
         render,
+        presentationMeta: (_args, value) => usageView(value),
       },
       async execute(_args, exec) {
         exec.signal.throwIfAborted()
-        const meter = lastUsage.get(exec.agent?.session)
+        const meter = lastRuns.get(exec.agent?.session)?.meter
         return meter
           ? { found: true, usage: meter.snapshot(), message: 'Only reported delegated-child usage; estimates are not provider bills.' }
           : { found: false, message: 'No execution usage recorded for this live conversation.' }
@@ -310,6 +337,8 @@ export function apply(ctx, input = {}) {
       description: 'Execute an explicitly requested multi-model plan using the configured lead, authorized native spawn workers and independent reviewer. Preview first and pass the same plan parameters. Auto worker routing requires Lead-assessed taskType and difficulty, uses only configured capabilities, and all selected routes must pass DSH authorization and availability preflight; never silently switch to another model on failure. Only explicitly independent contiguous groups with disjoint write/read and write/write declared paths may run concurrently, bounded by maxParallel. No hidden dependencies or shared resources; omit group fields if uncertain. Worker activations in a batch settle before serial independent review and same-worker bounded revision; every task in the batch must approve before another batch starts. Existing DSH permissions apply, declared paths are not a sandbox. A mandatory final audit checks the combined result. Approved means all gates passed; needs_lead means incomplete or rejected work. Never include credentials. Respect plan mode.',
       parameters: planParameters,
       isConcurrencySafe: () => false,
+      presentCall: pendingDashboard('Multi-model execution', 'execute'),
+      presentResult: presentDashboard('Multi-model execution'),
       output: {
         schema: {
           type: 'object', additionalProperties: false,
@@ -328,6 +357,7 @@ export function apply(ctx, input = {}) {
           },
         },
         render,
+        presentationMeta: (_args, value) => runView(value),
       },
       async execute(args, exec) {
         exec.signal.throwIfAborted()
@@ -336,10 +366,13 @@ export function apply(ctx, input = {}) {
         if (busy) throw new Error('The plugin already has an active multi-model execution.')
         const plan = preparePlan(args, config)
         const meter = new UsageMeter(scope, parent.session, config)
-        lastUsage.set(parent.session, meter)
+        const record = { meter, planView: planView(plan) }
+        lastRuns.set(parent.session, record)
         busy = true
         try {
-          return await executePlan(scope, parent, plan, exec.signal, meter)
+          const result = await executePlan(scope, parent, plan, exec.signal, meter)
+          record.resultView = runView(result)
+          return result
         } finally {
           busy = false
         }
