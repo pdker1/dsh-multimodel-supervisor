@@ -2,10 +2,10 @@
 
 ## 当前状态
 
-- 成员：pdker1；角色：F；当前步骤：F05b（按声明能力、类型、难度的确定性模型路由，PR 已创建并核实）。
+- 成员：pdker1；角色：F；当前步骤：F05c（原生子会话 Token 用量与配置价格估算，已完成实现及测试，等待 PR 时间门禁）。
 - 目标仓库：`pdker1/dsh-multimodel-supervisor`，目标分支 `main`。成员已明确将项目由初始团队仓库改为个人新仓库；原仓库与 SVG 项目只读。
-- 已完成：F01 [PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)、F02 [PR #2](https://github.com/pdker1/dsh-multimodel-supervisor/pull/2)、F03 [PR #3](https://github.com/pdker1/dsh-multimodel-supervisor/pull/3)、F04a [PR #4](https://github.com/pdker1/dsh-multimodel-supervisor/pull/4)、F04b [PR #5](https://github.com/pdker1/dsh-multimodel-supervisor/pull/5)、F05a [PR #6](https://github.com/pdker1/dsh-multimodel-supervisor/pull/6) 已创建并核实；F05b 通过 39 项测试。
-- 下一步：F05c Token 用量和成本记录，下一条 PR 最早北京时间 2026-12-10 16:19:09，创建前重新核实相关仓库及作者。
+- 已完成：F01 [PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)、F02 [PR #2](https://github.com/pdker1/dsh-multimodel-supervisor/pull/2)、F03 [PR #3](https://github.com/pdker1/dsh-multimodel-supervisor/pull/3)、F04a [PR #4](https://github.com/pdker1/dsh-multimodel-supervisor/pull/4)、F04b [PR #5](https://github.com/pdker1/dsh-multimodel-supervisor/pull/5)、F05a [PR #6](https://github.com/pdker1/dsh-multimodel-supervisor/pull/6)、F05b [PR #7](https://github.com/pdker1/dsh-multimodel-supervisor/pull/7) 已创建并核实；F05c 通过 46 项测试。
+- 下一步：F05c PR 最早北京时间 2026-12-10 16:19:09，重查相关仓库、作者、创建时间与分支状态，创建并回填之后才进入 F05d 可视化。
 
 ## F01 — 原生插件入口与最小调用
 
@@ -333,3 +333,43 @@ AI 检查：能力声明缺省为空防止未知模型被自动选中；明确�
 - 本次 PR：[PR #7](https://github.com/pdker1/dsh-multimodel-supervisor/pull/7)，base `p2/f/05a-controlled-parallel`，head `p2/f/05b-capability-routing`；回读确认 11 项变更文件含 `docs/HANDOFF.md`。
 - 本次 GitHub createdAt：2026-12-10T07:59:09Z（北京时间 15:59:09）。
 - 下一次最早新 PR 时间：2026-12-10T08:19:09Z（北京时间 16:19:09）。F05b PR 核实成功后开始 F05c。
+
+## F05c — Token 计量与成本估算
+
+### Git 与范围
+
+- 分支：`p2/f/05c-usage-cost`；暂定 base：`p2/f/05b-capability-routing`；最终目标：`main`。
+- 基线 SHA：`b1047874e15f21a17a3cf2903b2a461708ae638b`，F05b PR #7 已核实并回填，导入真实远端 Git 对象。
+- 实现 SHA（GitHub）：`983b6f0799ce00fff9b38876f7422da97e5b37c1`。
+- 本地实现 SHA：`a659a6b097a5b6f5e1e53fb8d027c46f0f80892a`；实现树 `68c7cd2f9b6afd3b173cc68967970c1a13a5309b` 与 GitHub 一致。
+- 依赖：[F05b PR #7](https://github.com/pdker1/dsh-multimodel-supervisor/pull/7)，父 PR 合并后核对差异及目标，不向 main 直接推送或合并。
+- 文件：`src/usage.js`、`src/execution.js`、`src/plan.js`、`src/index.js`、`test/usage.test.js`、`README.md`、`examples/model-roles.patch.yml`、`package.json`、`package-lock.json`、`docs/HANDOFF.md`。
+
+### 实现及计量边界
+
+- 核实实际 SDK 0.2.2-rc.5 的 SubagentActivation/Result 不直接提供 Token。原生 SessionStore 有 `session/created`、`session/event`、`session/disposed`，公开 SessionEventMap 规定 assistant/message.data.usage 是适配器报告计量、assistant/attempt 保存未提交消息的模型尝试流；BlockAssembler 确认同尝试最后一帧 usage 为最终快照。未读取模型结构化报告中的自报计量，未读历史会话文件。
+- 每次 Worker/返工/Reviewer/最终审核创建前以 randomUUID 预留原生 childId（核实原生 spawn manager 支持此字段）。只观察该份计划的匹配子 Session ID、准确父 ID、origin=subagent、非继承会话及对象身份；按事件 seq 去重，assistant/message 只取原生 usage 一次，assistant/attempt 只取最后 usage 帧。核对消息实际 model source 或尝试前 request/header 的真实路由；路由不明或不匹配不估价。
+- `usage` 返回 totals、byRole、byModel（请求路由）、byTask 与 activations，记录角色、任务 ID/尝试号、子会话 ID、状态和计数覆盖。未获有效数据时省略 Token 和费用字段；已报告的 0 与缺失区分。缓存读写和未缓存输入在 SDK 中互斥，reasoning 是另列详情不再次累计计价；accountedTokens 是已报告各计量分量之和，totalTokens 仅在全部有效记录有 SDK 精确总计时显示。各计数是观察所得，不能保证账单所有模型调用均被计量。
+- 配置 `pricingCurrency` USD 或 CNY（默认 USD）；`modelPrices` 为 exact provider/model 的用户单价，每百万未缓存输入/输出，选填缓存读写率；不推断市场价、不混币种、不做自动汇率换算。仅计算与路由、费用率、用量一致的可估算部分，costCoverage 清楚区分 estimated/partial/unknown，不代表供应商账单或预算阻断。
+- 执行成功/needs_lead 返回统计。新工具 `multimodel_usage`（无参数）可读当前 live 根 Session 最近一次执行含在途、取消、异常已观察数据；WeakMap 只在内存保存最近一次，不能查询其他会话，重启/关闭后不保留。不保留真实 Session 对象及提示文本、输出内容、源码或凭据；结束解除三个观察监听。原生宿主自己的历史记录仍依其规则保存。
+- Lead 的父会话自身规划/调度 Token 不在此计量范围；非本插件启动的模型、真实供应商漏报的计费、阶梯价、折扣和额外服务费等均不计。并发、返工及审核权限边界不改变；依赖的原生观察事件不可用时明确 unknown，不伪造消耗。
+
+### 测试与证据
+
+| 检查 | 真实命令 | 结果 |
+| --- | --- | --- |
+| 语法 | Node v24.23.0 分别 `--check src/*.js` 的 8 个 JS 文件 | 通过 |
+| 全量回归和计量边界 | Node 24 `--test` | **46 项通过、0 失败**（新增 7 项）；定价校验、精确身份/重复事件、两类 native settlement、异常缺失与未知价格、并发归属、零价格、会话隔离 |
+| 实际 SDK SessionStore | `test/usage.test.js` 构造真实 SessionStore 和 Session.append | 真实事件创建/attempt/message/释放，模拟模型响应；核对 Worker、两轮审核返工、整体验收、取消及预检失败查询；SDK status/execute/usage schema 均验证成功 |
+| 依赖锁 | `npm ci --dry-run --offline --ignore-scripts` | 通过（系统 npm 随 Node22 发出 engine 警告；全部执行测试实用 Node24）；新增已锁定的 Session 与 LLM SDK 直接开发依赖，无新增宿主网络依赖 |
+| 打包 | `npm pack --offline --dry-run --ignore-scripts --json` | 通过，12 项文件含 usage.js；未发布 |
+| Git 暂存检查 | `git diff --cached --check` | 通过 |
+| 真实模型 API/真实账单 | 未执行 | 真实 SDK 事件服务与受控模型响应/用量数值，测试价格和用量均合成；未假称真实收费 |
+
+AI 检查：核对固定 SDK SessionEventMap、BlockAssembler、TokenUsage 分量定义、原生 childId 预留和父会话创建元数据；不依赖已弃用全量 Session 历史读取，模型报告不作为账单。待本人确认：阅读 `src/usage.js`，Node24 回归，真实 DSH 执行授权模型并与原生会话计量、实际服务商价目/账单核对，尤其取消/重试/缓存计费；父会话规划费用另计。
+
+### PR 时间与续接
+
+- 上一 PR [#7](https://github.com/pdker1/dsh-multimodel-supervisor/pull/7) 的真实创建时间 2026-12-10T07:59:09Z（北京时间 15:59:09）。
+- F05c 最早新 PR：2026-12-10T08:19:09Z（北京时间 16:19:09）；创建前重新核实三个相关仓库本人全状态 PR、作者、真实时间和 base/head，避免重复或提前创建。
+- 本次 PR：尚未创建（时间门禁）；实现与测试已完成，成功创建、回读和回填之后才开始 F05d 可视化管理。
