@@ -2,12 +2,13 @@
 
 ## 当前状态
 
-- 成员：pdker1；角色：F；当前步骤：F05d（原生 Web 管理面板，PR 已创建并核实）。
+- 成员：pdker1；角色：F；当前步骤：F05e（可复现离线包验收与交付，已实现、自动化通过；完整宿主/真实模型人工验收阻塞，待 PR）。
 - 目标仓库：`pdker1/dsh-multimodel-supervisor`，目标分支 `main`。成员已明确将项目由初始团队仓库改为个人新仓库；原仓库与 SVG 项目只读。
 - 已完成：F01 [PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)、F02 [PR #2](https://github.com/pdker1/dsh-multimodel-supervisor/pull/2)、F03 [PR #3](https://github.com/pdker1/dsh-multimodel-supervisor/pull/3)、F04a [PR #4](https://github.com/pdker1/dsh-multimodel-supervisor/pull/4)、F04b [PR #5](https://github.com/pdker1/dsh-multimodel-supervisor/pull/5)、F05a [PR #6](https://github.com/pdker1/dsh-multimodel-supervisor/pull/6)、F05b [PR #7](https://github.com/pdker1/dsh-multimodel-supervisor/pull/7) 已创建并核实；F05c 通过 46 项测试。
 - F05c [PR #8](https://github.com/pdker1/dsh-multimodel-supervisor/pull/8) 已创建并核实；F05d 通过 52 项测试。
 - F05d [PR #9](https://github.com/pdker1/dsh-multimodel-supervisor/pull/9) 已创建并核实。
-- 下一步：F05e 可复现安装卸载与最终验收；下一条 PR 最早北京时间 2026-12-10 17:54:52，创建前重新核实相关仓库及作者。
+- F05e 已通过 53 项源码与 SDK 自动测试、实际压缩包加载调用卸载和客户端 SSR、隔离 profile 安装/卸载脚本的测试替身检查；完整 DSH CLI 安装安全审查阻塞，真实模型端到端联调未执行。
+- 下一步：F05e PR 最早北京时间 2026-12-10 17:54:52，创建前重新核实相关仓库及作者；用户确认可信宿主路径或核实安装遥测来源与数据范围后，再进行真实宿主和已授权模型验收、人工审查。不得提前标记最终签收。
 
 ## F01 — 原生插件入口与最小调用
 
@@ -419,3 +420,41 @@ AI 检查：核对 pinned SDK 元数据和原生客户端槽契约、状态与�
 - 本次 PR：[PR #9](https://github.com/pdker1/dsh-multimodel-supervisor/pull/9)，base `p2/f/05c-usage-cost`，head `p2/f/05d-supervisor-dashboard`；回读确认 9 项变更文件含 `docs/HANDOFF.md`。
 - 本次 GitHub createdAt：2026-12-10T09:34:52Z（北京时间 17:34:52）。
 - 下一次最早新 PR 时间：2026-12-10T09:54:52Z（北京时间 17:54:52）；F05d PR 核实成功后开始 F05e。
+
+## F05e — 可复现包验收、安装卸载步骤与交付
+
+### Git 与范围
+
+- 分支：`p2/f/05e-final-acceptance`；阶梯 base：`p2/f/05d-supervisor-dashboard`；最终目标 `main`。
+- 基线 SHA：`ae1c2fb11a93419353e36efd4df61ed24d72439d`（已核实 F05d PR #9 更新后的真实远端 Git 对象）。
+- 实现 SHA（GitHub）：`a0d66de53996bf7ffe857863502f816e47786f93`。
+- 本地实现 SHA：`0d2c7a8e232e76d5f97f6fde6d5e02b17b35edc9`；实现树 `24518cfe070486119acfbef48129555d20a226f4` 与远端完全一致。
+- 依赖：[F05d PR #9](https://github.com/pdker1/dsh-multimodel-supervisor/pull/9)，不直推或合并 main、不发布 npm。
+- 文件：`.gitignore`、`README.md`、`package.json`、`docs/ACCEPTANCE.md`、`examples/demo-plan.json`、`scripts/verify-bundle.mjs`、`scripts/verify-profile.ps1`、`scripts/test-profile-fixture.ps1`、`scripts/fixtures/profile-cli.mjs`、`test/demo-plan.test.js`、`docs/HANDOFF.md`。
+
+### 交付与真实验证范围
+
+- `npm run verify:bundle` 离线执行实际 npm pack、检查 16 个文件白名单及实际 tar 条目、解包后的 host/client exports、版本与 patch；以真实 SDK 调用压缩包中的 ping/status/plan 和卸载，使用真实 React SSR 验证包内 client lazy factory 注册五张卡片。验收目录唯一、保留证据、不接触真实 DSH_HOME、不请求模型；`fullDshHost` 与 `realModelApi` 明确为 `not_run`。压缩包包含 README、最终验收指南、角色与任务示例、原生 host/client 代码，不含开发脚本、测试、依赖缓存或凭据。
+- `scripts/verify-profile.ps1` 使用已安装、可信的精确版本 DSH CLI 和已有 pnpm 离线缓存，唯一隔离 DSH_HOME，实际 profile dump/add/dump/remove/dump 操作规划，核对 manifest 与组合配置，恢复进程变量；无自动全局宿主安装、版本豁免、安装脚本、在线下载或模型调用。不自动删除证据，不操作用户现有 profile。
+- `scripts/test-profile-fixture.ps1` 使用明确标记的本地 CLI 测试替身，验证脚本命令参数、离线设置、安装/卸载状态、错误 DSH 版本拒绝及进程环境恢复。修复 PowerShell `$HOME` 只读变量冲突。替身测试不构成真实 CLI 安装成功证据。
+- `examples/demo-plan.json` 提供两个前后依赖任务：编码/测试安全整数加法与文档；真实规划器验证 `auto` 根据示例能力选两个不同 Worker，先代码通过审核再编写文档；未执行任务、未编造模型结果。`docs/ACCEPTANCE.md` 提供安装卸载、真实宿主、模型授权、审核返工、取消、Web 回放、账单对照及人工签收步骤。
+
+### 实际测试与证据
+
+| 检查 | 实际命令/环境 | 结果 |
+| --- | --- | --- |
+| 语法 | Node v24.23.0 `npm run check`（11 个 JS/MJS）、另 `node --check scripts/fixtures/profile-cli.mjs`；PowerShell Parser 两个 PS1 | 全部通过 |
+| 回归 | Node 24 `--test` | **53 项通过，0 失败**（新增示例 plan 路由和批次测试） |
+| 压缩包 | `npm run verify:bundle`，offline、ignore-scripts | 通过，16 个文件，真实 SDK ping/status/plan + unload、真实 React SSR；最终实际包 `dsh-multimodel-supervisor-0.1.0.tgz`，sha512 `jHP6Z90BDZRrpSKulVCZQO/2Tk/RgeibSYQMgu3NGJDWMZ2I9OemG/YLESCLY5gZBMwHtyGojNpFK5A9s0Cjaw==`；开发环境 `.acceptance/bundle-QkMCMG/`，不提交二进制包 |
+| 隔离 profile 脚本 | `scripts/test-profile-fixture.ps1 -BundlePath <实际包> -NodeCommand <Node24>` | 明确 CLI 测试替身，6 步安装/卸载流转 + 不兼容版本拒绝 + 环境变量恢复，通过；未运行真实 DSH |
+| lockfile 核对 | `npm ci --dry-run --offline --ignore-scripts --no-audit --no-fund` | 通过；系统 npm 运行 Node22 引擎告警，JS 执行实际 Node24 |
+| Git | `git diff --cached --check` | 通过 |
+| 固定宿主包 | `npm view` 与 `npm pack @deepseek-ai/dsh@0.2.2-rc.5` | 真实包元数据和 536 文件打包可读，检查 `src/args.ts`、`src/plugin.ts`、`src/dump-config.ts` 的参数与行为；不代表成功安装宿主 |
+| 完整 DSH CLI / Web 宿主 / 实际模型请求 | 尝试隔离宿主 npm install | **阻塞，未通过**：安全审查中止，安装期间触发与项目无关的遥测请求，数据来源范围未明确。未绕过中止、未在现有 profile 安装；未检测到可用 dsh 命令及环境中的模型 API 配置，未请求或使用凭据；真实模型和实际收费均未验证。 |
+
+AI 检查：核对官方 pinned 宿主包 CLI 源码及 [安装文档](https://deepseek-harness.github.io/deepseek-harness/en/develop/basic/publish)，包边界、实际解包和宿主 SDK 卸载、Web 入口 SSR、示例规划、脚本隔离与错误版本安全边界；实际模型/完整宿主验证作为未完成项，明确区分替身和真实测试。人工审查待办：用户确认可信 DSH 安装或在核实遥测来源、数据范围后授权安装；已授权模型及预算、空演示工作区、真实 DSH Web 加载与卸载、数据回放、真实多模型协作和审批证据、用量对账。完成后人工签收，合并和发布仍需用户明确决策。
+
+### PR 时间与续接
+
+- 前一 PR [#9](https://github.com/pdker1/dsh-multimodel-supervisor/pull/9) 真实创建于 2026-12-10T09:34:52Z（北京时间 17:34:52）。
+- F05e 最早新 PR：2026-12-10T09:54:52Z（北京时间 17:54:52）；创建前重新核实三仓库本人全状态 PR、真实时间、base/head、身份和无重复。不得提前创建。本 PR 只能交付实际完成的离线验收和待验收说明，不能冒充最终人工签收。
