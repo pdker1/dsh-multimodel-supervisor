@@ -5,7 +5,7 @@ DeepSeek Harness multi-model collaboration, independent review and supervised ex
 
 目标：主模型拆解任务，小模型执行，强模型独立审查；审核拒绝后自动返工，并支持受控并行、智能模型选择、成本记录和可视化管理。
 
-**当前阶段 F05b：按任务类型和难度选择配置中的执行模型。** F01–F05a 的工具入口、规划、执行、审查、有限返工和受控并行继续可用；Lead 可显式指定 Worker，也可让插件根据声明能力确定性地自动选择，并在预览及执行结果中查看选择依据。
+**当前阶段 F05c：原生 Token 用量与配置单价成本估算。** F01–F05b 的入口、规划、执行、审查、有限返工、受控并行和模型路由继续可用；新增子会话真实用量事件计量、按任务轮次/角色/模型汇总与当前会话最近执行查询。
 
 ### 适用版本
 
@@ -38,6 +38,7 @@ npm test
 - Worker 的模型路由不得与 Lead 或 Reviewer 相同。`maxTasks` 默认 6，可配置为 1–12。
 - `maxRevisions` 默认 2，可配置为 0–5；按每项任务计算额外返工次数（默认最多执行 3 次，包括首次执行）。设为 0 禁用自动返工；主模型不能从工具入参增加额度。
 - `maxParallel` 默认 2，可配置为 1–4，限制每批同时启动的 Worker 数量；设为 1 强制串行。无显式分组的原有任务仍串行，模型不能从工具入参提高并发上限。原生 DSH 子智能体容量限制仍然有效。
+- `pricingCurrency` 为 USD（默认）或 CNY，`modelPrices` 缺省为空。只输入自己服务商的真实单价（每百万 Token），插件不自动查询或猜测价格。
 
 调用 `multimodel_status` 检查角色配置。它返回的 `ready` 仅表示本插件配置齐全，不证明模型服务在线。
 
@@ -133,6 +134,21 @@ Lead 根据用户需求判断任务类型与难度，将任务的 `worker` 设�
 - `status: "approved"`：每项审核及最终整体验收给出符合证据规则的通过结论（`reviewRequired: false`）。
 - `status: "needs_lead"`：工作或审核未通过、证据不足、存在阻塞或整体验收失败（`reviewRequired: true`）；停止剩余任务并将问题交回主模型。
 - 每项结果的 `attempts` 按顺序记录每轮 `attempt`、执行会话 `sessionId`、独立审核会话 `reviewSessionId`、结构化报告与审核结论、状态及失败原因；任务顶层字段保留最后一轮结果、`routing`、实际 `worker` 和所属 `batchId`。总体记录 `maxRevisions`、`maxParallel`、预定 `batches` 和 `integration`（若已执行）。审核未通过的候选报告不会交给后续任务；尚未启动的批次仅出现在计划中。
+- 正常或未通过的执行结果包含 `usage` 计量快照；取消或异常后也可在同一个仍打开的主会话调用 `multimodel_usage` 查询最近执行的统计。
+
+### Token 用量与成本
+
+计量使用 DSH 0.2.2-rc.5 原生 `session/created`、`session/event`、`session/disposed` 事件，其 `assistant/message.data.usage` 是模型适配器报告的用量；失败或重试的 `assistant/attempt` 使用该次流的最后一个 usage 记录，同一消息内嵌的 usage 流不会再重复累计。每次原生 Worker、Reviewer、返工和最终审核启动前保留独立子 Session ID，仅捕获属于当前计划的新创建子 Session，核对父会话、来源、非继承上下文与身份，忽略其他会话及重复事件。插件计量不记录提示、报告源码、模型文本或 API 凭据，也不读取历史会话文件。
+
+- 调用 `multimodel_usage`（无参数）获取当前主会话最近的执行。未执行返回 found=false；运行中可读取已收到的快照，具体取决于宿主是否允许工具并发调用；取消或失败也保留已观察到的数据（保持部分覆盖标记）。仅内存保存最近一份，不支持跨会话查账或重启持久化。
+- `totals` 总结、`byRole` 按 worker/reviewer/integration、`byModel` 按请求的 provider/model、`byTask` 按任务汇总执行和返工审核（最终整体验收单列在 integration 角色）、`activations` 按子会话、任务 ID、返工轮次和状态。若实际消息来源或尝试的原生 request/header 无法确认与请求路由一致，则增加 routeUnverifiedCalls，不计该次费用。
+- `observedCalls` 统计捕获的原生模型尝试/消息结算事件，而非 API 请求计费台账；`reportedCalls` 是具有合法 Token 计数的事件数，`missingUsageCalls` 为已观察但缺失或非法用量的事件。没有观察到有效用量时省略 tokens、费用字段，不把缺失误显示为 0。
+- `tokens` 分别统计已报告的 uncached input、output、cache read、cache write、reasoning（可选详情，不重复计价）、accountedTokens（已报告的输入、输出及缓存计数之和）。仅当所有有效用量事件都有 SDK 的精确 totalTokens 时才提供聚合 totalTokens；即使提供，也仅覆盖观察到的用量。
+- `usageCoverage` 分为 reported（所有已启动子会话正常完成、已观察到创建/释放及所有观察到的结算事件均有用量）、partial（部分、不完整、取消或异常）、unknown（没有有效用量）。reported 不等于账单完整：宿主或服务商可能没有提供全部计费事件。主模型 Lead 的规划、调用本工具的父会话自身消耗及其他未纳入的模型调用不包含在该统计中。
+
+价格表中的每一项需提供已配置 Worker 或 Reviewer 的 exact provider/model、`inputPerMillion`（未缓存输入）和 `outputPerMillion`（输出）；可选 `cacheReadPerMillion`、`cacheWritePerMillion`。统一计价币种，允许明确的零单价；未配置的价格不视为零。示例配置文件的价格结构是占位模板，请按实际服务商账单填值。
+
+估算公式：（未缓存输入 × 输入单价 + 输出 × 输出单价 + 缓存读 × 读单价 + 缓存写 × 写单价）÷ 1,000,000。仅计入路由已确认、需要的单价齐全且已报告计数一致的调用；`estimatedCost` 仅代表可估算部分，`pricedCalls` 表示估算覆盖的事件数，`costCoverage` 为 estimated / partial / unknown。SDK 未报告精确总计时费用仅为已知计数估算，覆盖标为 partial。以双精度浮点估算，不包含额外服务费、阶梯价及折扣，不是实际扣款或硬预算上限。真实价格和账单应以使用的服务商为准。
 
 ### 取消、异常和隐私边界
 

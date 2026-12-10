@@ -3,6 +3,7 @@ import Schema from '@deepseek-ai/schemastery'
 import { modelStatus, normalizeConfig, preparePlan } from './plan.js'
 import { executePlan } from './execution.js'
 import { DIFFICULTIES, TASK_TYPES } from './routing.js'
+import { UsageMeter } from './usage.js'
 
 export const name = 'multimodel-supervisor'
 export const inject = ['tools']
@@ -23,6 +24,15 @@ export const Config = Schema.object({
   maxTasks: Schema.number().default(6),
   maxRevisions: Schema.number().default(2),
   maxParallel: Schema.number().default(2),
+  pricingCurrency: Schema.string().default('USD'),
+  modelPrices: Schema.array(Schema.object({
+    provider: Schema.string().required(),
+    model: Schema.string().required(),
+    inputPerMillion: Schema.number().required(),
+    outputPerMillion: Schema.number().required(),
+    cacheReadPerMillion: Schema.number(),
+    cacheWritePerMillion: Schema.number(),
+  })).default([]),
 })
 
 const string = { type: 'string', required: true }
@@ -30,6 +40,47 @@ const routeSchema = {
   type: 'object',
   additionalProperties: false,
   properties: { provider: string, model: string },
+}
+const number = { type: 'number', required: true }
+const currencySchema = { type: 'string', enum: ['USD', 'CNY'], required: true }
+const priceSchema = {
+  type: 'object', additionalProperties: false,
+  properties: {
+    provider: string, model: string, inputPerMillion: number, outputPerMillion: number,
+    cacheReadPerMillion: { type: 'number' }, cacheWritePerMillion: { type: 'number' },
+  },
+}
+const roleType = { ...string, enum: ['worker', 'reviewer', 'integration'] }
+const usageFields = {
+  activations: number, observedActivations: number, observedCalls: number, reportedCalls: number,
+  missingUsageCalls: number, exactTotalCalls: number, pricedCalls: number, routeUnverifiedCalls: number,
+  usageCoverage: { ...string, enum: ['unknown', 'partial', 'reported'] },
+  costCoverage: { ...string, enum: ['unknown', 'partial', 'estimated'] },
+  tokens: {
+    type: 'object', additionalProperties: false,
+    properties: Object.fromEntries(['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens',
+      'reasoningTokens', 'totalTokens', 'accountedTokens'].map(name => [name, { type: 'number' }])),
+  },
+  estimatedCost: { type: 'number' },
+}
+const usageGroupSchema = fields => ({ type: 'object', additionalProperties: false, properties: { ...fields, ...usageFields } })
+const usageSchema = {
+  type: 'object', additionalProperties: false,
+  properties: {
+    scope: { ...string, const: 'delegated-children' },
+    status: { ...string, enum: ['running', 'approved', 'needs_lead', 'cancelled', 'failed'] },
+    currency: currencySchema,
+    observerEnabled: { type: 'boolean', required: true },
+    totals: { ...usageGroupSchema({}), required: true },
+    byRole: { type: 'array', required: true, items: usageGroupSchema({ role: roleType }) },
+    byModel: { type: 'array', required: true, items: usageGroupSchema({ provider: string, model: string }) },
+    byTask: { type: 'array', required: true, items: usageGroupSchema({ taskId: string }) },
+    activations: { type: 'array', required: true, items: usageGroupSchema({
+      activationId: string, sessionId: { type: 'string' }, role: roleType,
+      provider: string, model: string, taskId: { type: 'string' }, attempt: { type: 'number' },
+      outcome: { ...string, enum: ['running', 'completed', 'stopped', 'failed', 'cancelled'] },
+    }) },
+  },
 }
 const workerSchema = {
   type: 'object',
@@ -188,6 +239,8 @@ export function apply(ctx, input = {}) {
           maxTasks: { type: 'number', required: true },
           maxRevisions: { type: 'number', required: true },
           maxParallel: { type: 'number', required: true },
+          pricingCurrency: currencySchema,
+          modelPrices: { type: 'array', required: true, items: priceSchema },
           message: string,
         },
       },
@@ -229,6 +282,29 @@ export function apply(ctx, input = {}) {
     // One executing plan per plugin instance; distinct parent sessions may
     // share the same workspace, so do not overlap plugin-managed plans.
     let busy = false
+    // Retain only numeric accounting for the current root session's latest
+    // plan, including cancelled executions. No cross-session lookup or disk log.
+    const lastUsage = new WeakMap()
+    scope.tools.register(defineTool({
+      name: 'multimodel_usage',
+      description: 'Read the current conversation’s latest delegated-child execution usage, including failed/cancelled plans. Counts come from native Session usage events only; missing data is unknown. Costs are estimates using configured rates, not bills. Root Lead planning, unrelated sessions and unreported provider usage are excluded.',
+      parameters: {},
+      isConcurrencySafe: () => true,
+      output: {
+        schema: {
+          type: 'object', additionalProperties: false,
+          properties: { found: { type: 'boolean', required: true }, usage: usageSchema, message: string },
+        },
+        render,
+      },
+      async execute(_args, exec) {
+        exec.signal.throwIfAborted()
+        const meter = lastUsage.get(exec.agent?.session)
+        return meter
+          ? { found: true, usage: meter.snapshot(), message: 'Only reported delegated-child usage; estimates are not provider bills.' }
+          : { found: false, message: 'No execution usage recorded for this live conversation.' }
+      },
+    }))
     scope.tools.register(defineTool({
       name: 'multimodel_execute',
       description: 'Execute an explicitly requested multi-model plan using the configured lead, authorized native spawn workers and independent reviewer. Preview first and pass the same plan parameters. Auto worker routing requires Lead-assessed taskType and difficulty, uses only configured capabilities, and all selected routes must pass DSH authorization and availability preflight; never silently switch to another model on failure. Only explicitly independent contiguous groups with disjoint write/read and write/write declared paths may run concurrently, bounded by maxParallel. No hidden dependencies or shared resources; omit group fields if uncertain. Worker activations in a batch settle before serial independent review and same-worker bounded revision; every task in the batch must approve before another batch starts. Existing DSH permissions apply, declared paths are not a sandbox. A mandatory final audit checks the combined result. Approved means all gates passed; needs_lead means incomplete or rejected work. Never include credentials. Respect plan mode.',
@@ -247,6 +323,7 @@ export function apply(ctx, input = {}) {
             batches: batchesSchema,
             tasks: { type: 'array', items: executionRowSchema, required: true },
             integration: { type: 'object', additionalProperties: false, properties: reviewFields },
+            usage: { ...usageSchema, required: true },
             message: string,
           },
         },
@@ -258,9 +335,11 @@ export function apply(ctx, input = {}) {
         if (!parent) throw new Error('Delegation requires a live lead conversation.')
         if (busy) throw new Error('The plugin already has an active multi-model execution.')
         const plan = preparePlan(args, config)
+        const meter = new UsageMeter(scope, parent.session, config)
+        lastUsage.set(parent.session, meter)
         busy = true
         try {
-          return await executePlan(scope, parent, plan, exec.signal)
+          return await executePlan(scope, parent, plan, exec.signal, meter)
         } finally {
           busy = false
         }

@@ -6,6 +6,7 @@
 import { assertNoCredentials } from './privacy.js'
 import { buildBatches, normalizeParallelTask } from './schedule.js'
 import { normalizeWorkerCapabilities, selectWorker } from './routing.js'
+import { normalizePricing } from './usage.js'
 
 const aliasPattern = /^[a-z][a-z0-9-]{0,31}$/
 const MAX_FIELD_CHARS = 4000
@@ -69,7 +70,8 @@ export function normalizeConfig(input = {}) {
     seen.add(id)
     return assertNoCredentials({ id, ...assigned, ...normalizeWorkerCapabilities(worker, id) })
   })
-  return { lead, reviewer, workers: normalizedWorkers, maxTasks, maxRevisions, maxParallel }
+  const pricing = normalizePricing(input, [...normalizedWorkers, reviewer])
+  return { lead, reviewer, workers: normalizedWorkers, maxTasks, maxRevisions, maxParallel, ...pricing }
 }
 
 export function modelStatus(config) {
@@ -82,6 +84,8 @@ export function modelStatus(config) {
     maxTasks: config.maxTasks,
     maxRevisions: config.maxRevisions,
     maxParallel: config.maxParallel,
+    pricingCurrency: config.pricingCurrency,
+    modelPrices: config.modelPrices.map(price => ({ ...price })),
     message: ready
       ? 'Role configuration is complete. Runtime model availability has not been checked.'
       : 'Set the lead provider/model and at least one worker in the plugin configuration.',

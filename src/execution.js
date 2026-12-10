@@ -6,6 +6,7 @@
 import { REVIEW_REPORT_SCHEMA, normalizeReview, taskReviewPrompt, integrationReviewPrompt } from './review.js'
 import { assertNoCredentials, hasCredentialLikeData } from './privacy.js'
 import { buildBatches } from './schedule.js'
+import { UsageMeter } from './usage.js'
 
 export const WORK_REPORT_SCHEMA = {
   type: 'object',
@@ -126,28 +127,34 @@ function promptFor(plan, task, handoffs, feedback) {
 }
 
 /** One managed DSH activation. Use caller delivery and release its exact handle. */
-async function runNativeRole(ctx, parent, route, label, prompt, outputSchema, signal) {
+async function runNativeRole(ctx, parent, route, label, prompt, outputSchema, signal, meter, role, taskId, attempt) {
   assertBackend(ctx, parent)
   assertSessionRoutes(ctx, parent, [route])
   signal.throwIfAborted()
-  const activation = await ctx.subagents.startActivation({
-    provider: 'spawn',
-    label: label.slice(0, 120),
-    prompt: [{ type: 'text', text: prompt }],
-    parent,
-    signal,
-    delivery: 'caller',
-    maxDepth: 1,
-    agentOptions: {
-      provider: route.provider,
-      model: route.model,
-      // Unspecified reasoning effort follows the selected model default.
-      reasoningEffort: undefined,
-    },
-    outputSchema,
-  })
+  // Reserve the native child ID before startup so even early committed
+  // events or a cancellation during creation can be attributed safely.
+  const childId = meter.reserve(route, role, taskId, attempt)
+  let activation, outcome = 'failed'
   let onAbort
   try {
+    activation = await ctx.subagents.startActivation({
+      provider: 'spawn',
+      childId,
+      label: label.slice(0, 120),
+      prompt: [{ type: 'text', text: prompt }],
+      parent,
+      signal,
+      delivery: 'caller',
+      maxDepth: 1,
+      agentOptions: {
+        provider: route.provider,
+        model: route.model,
+        // Unspecified reasoning effort follows the selected model default.
+        reasoningEffort: undefined,
+      },
+      outputSchema,
+    })
+    meter.confirm(childId, activation.childId)
     // Do not wait for a non-settling model result after cancellation.
     const aborted = new Promise((_, reject) => {
       onAbort = () => reject(signal.reason)
@@ -156,24 +163,33 @@ async function runNativeRole(ctx, parent, route, label, prompt, outputSchema, si
     })
     const result = await Promise.race([Promise.resolve().then(() => activation.result), aborted])
     signal.throwIfAborted()
+    outcome = result?.stopReason === 'completed' ? 'completed'
+      : result?.stopReason === 'aborted' ? 'cancelled' : 'stopped'
     return { ...result, sessionId: activation.childId }
+  } catch (error) {
+    if (error?.name === 'AbortError') outcome = 'cancelled'
+    throw error
   } finally {
-    signal.removeEventListener('abort', onAbort)
+    if (onAbort) signal.removeEventListener('abort', onAbort)
     try {
-      await activation.dispose()
+      if (activation) await activation.dispose()
+    } catch (error) {
+      outcome = 'failed'
+      throw error
     } finally {
+      meter.finish(childId, signal.aborted ? 'cancelled' : outcome)
       signal.throwIfAborted()
     }
   }
 }
 
-async function reviewCandidate(ctx, parent, route, label, prompt, signal) {
+async function reviewCandidate(ctx, parent, route, label, prompt, signal, meter, role, taskId, attempt) {
   if (prompt.length > MAX_PROMPT_CHARS) {
     return { failure: 'Review context exceeds the limit; the candidate remains unapproved.' }
   }
   let child
   try {
-    child = await runNativeRole(ctx, parent, route, label, prompt, REVIEW_REPORT_SCHEMA, signal)
+    child = await runNativeRole(ctx, parent, route, label, prompt, REVIEW_REPORT_SCHEMA, signal, meter, role, taskId, attempt)
   } catch (error) {
     signal.throwIfAborted()
     if (error?.name === 'AbortError') throw new DOMException('Review cancelled.', 'AbortError')
@@ -190,7 +206,7 @@ async function reviewCandidate(ctx, parent, route, label, prompt, signal) {
   return { ...record, review }
 }
 
-async function runWorkerAttempt(ctx, parent, plan, task, handoffs, attempt, feedback, signal) {
+async function runWorkerAttempt(ctx, parent, plan, task, handoffs, attempt, feedback, signal, meter) {
   signal.throwIfAborted()
   const record = { attempt, status: 'blocked' }
   const prompt = promptFor(plan, task, handoffs, feedback)
@@ -199,7 +215,7 @@ async function runWorkerAttempt(ctx, parent, plan, task, handoffs, attempt, feed
   }
   let child
   try {
-    child = await runNativeRole(ctx, parent, task.worker, `Work ${task.id} #${attempt}: ${task.title}`, prompt, WORK_REPORT_SCHEMA, signal)
+    child = await runNativeRole(ctx, parent, task.worker, `Work ${task.id} #${attempt}: ${task.title}`, prompt, WORK_REPORT_SCHEMA, signal, meter, 'worker', task.id, attempt)
   } catch (error) {
     signal.throwIfAborted()
     if (error?.name === 'AbortError') throw new DOMException('Worker cancelled.', 'AbortError')
@@ -222,19 +238,19 @@ function finishRow(row) {
 }
 
 /** After the whole batch settles, review/revise one candidate at a time. */
-async function reviewTask(ctx, parent, plan, task, row, handoffs, reviewer, signal) {
+async function reviewTask(ctx, parent, plan, task, row, handoffs, reviewer, signal, meter) {
   let feedback
   for (let attempt = 1; attempt <= 1 + plan.maxRevisions; attempt++) {
     signal.throwIfAborted()
     const record = attempt === 1
       ? row.attempts[0]
-      : await runWorkerAttempt(ctx, parent, plan, task, handoffs, attempt, feedback, signal)
+      : await runWorkerAttempt(ctx, parent, plan, task, handoffs, attempt, feedback, signal, meter)
     if (attempt > 1) row.attempts.push(record)
     if (record.failure) break
     const report = record.report
     const judgement = await reviewCandidate(
       ctx, parent, reviewer, `Review ${task.id} #${attempt}: ${task.title}`,
-      taskReviewPrompt(plan, task, report, handoffs, feedback), signal,
+      taskReviewPrompt(plan, task, report, handoffs, feedback), signal, meter, 'reviewer', task.id, attempt,
     )
     Object.assign(record, judgement)
     if (judgement.failure) break
@@ -261,7 +277,21 @@ async function reviewTask(ctx, parent, plan, task, row, handoffs, reviewer, sign
   finishRow(row)
 }
 
-export async function executePlan(ctx, parent, plan, signal) {
+export async function executePlan(ctx, parent, plan, signal, meter = new UsageMeter(ctx, parent?.session)) {
+  meter.start()
+  try {
+    const result = await executeWithMeter(ctx, parent, plan, signal, meter)
+    meter.status = result.status
+    return { ...result, usage: meter.snapshot() }
+  } catch (error) {
+    meter.status = signal.aborted || error?.name === 'AbortError' ? 'cancelled' : 'failed'
+    throw error
+  } finally {
+    meter.close()
+  }
+}
+
+async function executeWithMeter(ctx, parent, plan, signal, meter) {
   signal.throwIfAborted()
   if (!Number.isSafeInteger(plan.maxRevisions) || plan.maxRevisions < 0 || plan.maxRevisions > 5) {
     throw new Error('Invalid plan revision limit.')
@@ -300,7 +330,7 @@ export async function executePlan(ctx, parent, plan, signal) {
     // release the tool's busy guard while any started sibling is still active.
     const settled = await Promise.allSettled(tasks.map(async task => {
       try {
-        return await runWorkerAttempt(ctx, parent, plan, task, preceding, 1, undefined, batchSignal)
+        return await runWorkerAttempt(ctx, parent, plan, task, preceding, 1, undefined, batchSignal, meter)
       } catch (error) {
         // A native child cancellation also stops pending siblings; ordinary
         // blocked/error reports instead let already-started workers settle.
@@ -333,7 +363,7 @@ export async function executePlan(ctx, parent, plan, signal) {
         finishRow(rows[i])
         continue
       }
-      await reviewTask(ctx, parent, plan, tasks[i], rows[i], preceding, reviewer, signal)
+      await reviewTask(ctx, parent, plan, tasks[i], rows[i], preceding, reviewer, signal, meter)
       if (rows[i].status !== 'approved') failed = true
     }
     if (failed) break
@@ -352,7 +382,7 @@ export async function executePlan(ctx, parent, plan, signal) {
   // Even a one-task plan receives a separate check against the whole goal.
   const integration = await reviewCandidate(
     ctx, parent, reviewer, 'Final integration review',
-    integrationReviewPrompt(plan, handoffs), signal,
+    integrationReviewPrompt(plan, handoffs), signal, meter, 'integration',
   )
   result.integration = integration
   if (integration.failure || integration.review.decision !== 'approved') {
