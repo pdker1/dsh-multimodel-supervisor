@@ -2,10 +2,10 @@
 
 ## 当前状态
 
-- 成员：pdker1；角色：F；当前步骤：F05b（按声明能力、类型、难度的确定性模型路由，已完成实现及测试，等待 PR 时间门禁）。
+- 成员：pdker1；角色：F；当前步骤：F05b（按声明能力、类型、难度的确定性模型路由，PR 已创建并核实）。
 - 目标仓库：`pdker1/dsh-multimodel-supervisor`，目标分支 `main`。成员已明确将项目由初始团队仓库改为个人新仓库；原仓库与 SVG 项目只读。
 - 已完成：F01 [PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)、F02 [PR #2](https://github.com/pdker1/dsh-multimodel-supervisor/pull/2)、F03 [PR #3](https://github.com/pdker1/dsh-multimodel-supervisor/pull/3)、F04a [PR #4](https://github.com/pdker1/dsh-multimodel-supervisor/pull/4)、F04b [PR #5](https://github.com/pdker1/dsh-multimodel-supervisor/pull/5)、F05a [PR #6](https://github.com/pdker1/dsh-multimodel-supervisor/pull/6) 已创建并核实；F05b 通过 39 项测试。
-- 下一步：F05b PR 最早北京时间 2026-12-09 12:23:46，重新核实相关仓库、作者、时间及分支后创建，回填记录后进入 F05c。
+- 下一步：F05c Token 用量和成本记录，下一条 PR 最早北京时间 2026-12-10 16:19:09，创建前重新核实相关仓库及作者。
 
 ## F01 — 原生插件入口与最小调用
 
@@ -330,4 +330,6 @@ AI 检查：能力声明缺省为空防止未知模型被自动选中；明确�
 
 - 上一 PR [#6](https://github.com/pdker1/dsh-multimodel-supervisor/pull/6) 真实创建时间 2026-12-09T04:03:46Z（北京时间 12:03:46）。
 - F05b 最早新 PR 时间：2026-12-09T04:23:46Z（北京时间 12:23:46）；创建前重查三个相关仓库本人全状态 PR、作者、真实时间和 base/head，防止重复或提前创建。
-- 本次 PR：尚未创建（时间门禁），实现与验证完成；成功创建、回读及回填后才继续 F05c Token 用量和成本记录。
+- 本次 PR：[PR #7](https://github.com/pdker1/dsh-multimodel-supervisor/pull/7)，base `p2/f/05a-controlled-parallel`，head `p2/f/05b-capability-routing`；回读确认 11 项变更文件含 `docs/HANDOFF.md`。
+- 本次 GitHub createdAt：2026-12-10T07:59:09Z（北京时间 15:59:09）。
+- 下一次最早新 PR 时间：2026-12-10T08:19:09Z（北京时间 16:19:09）。F05b PR 核实成功后开始 F05c。
