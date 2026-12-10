@@ -2,11 +2,12 @@
 
 ## 当前状态
 
-- 成员：pdker1；角色：F；当前步骤：F05d（原生 Web 管理面板，已实现并测试，待创建 PR）。
+- 成员：pdker1；角色：F；当前步骤：F05d（原生 Web 管理面板，PR 已创建并核实）。
 - 目标仓库：`pdker1/dsh-multimodel-supervisor`，目标分支 `main`。成员已明确将项目由初始团队仓库改为个人新仓库；原仓库与 SVG 项目只读。
 - 已完成：F01 [PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)、F02 [PR #2](https://github.com/pdker1/dsh-multimodel-supervisor/pull/2)、F03 [PR #3](https://github.com/pdker1/dsh-multimodel-supervisor/pull/3)、F04a [PR #4](https://github.com/pdker1/dsh-multimodel-supervisor/pull/4)、F04b [PR #5](https://github.com/pdker1/dsh-multimodel-supervisor/pull/5)、F05a [PR #6](https://github.com/pdker1/dsh-multimodel-supervisor/pull/6)、F05b [PR #7](https://github.com/pdker1/dsh-multimodel-supervisor/pull/7) 已创建并核实；F05c 通过 46 项测试。
 - F05c [PR #8](https://github.com/pdker1/dsh-multimodel-supervisor/pull/8) 已创建并核实；F05d 通过 52 项测试。
-- 下一步：F05d PR 最早北京时间 2026-12-10 17:34:23，创建前重新核实相关仓库及作者；核实成功后才能开始 F05e 最终验收。
+- F05d [PR #9](https://github.com/pdker1/dsh-multimodel-supervisor/pull/9) 已创建并核实。
+- 下一步：F05e 可复现安装卸载与最终验收；下一条 PR 最早北京时间 2026-12-10 17:54:52，创建前重新核实相关仓库及作者。
 
 ## F01 — 原生插件入口与最小调用
 
@@ -415,3 +416,6 @@ AI 检查：核对 pinned SDK 元数据和原生客户端槽契约、状态与�
 
 - 前一 PR [#8](https://github.com/pdker1/dsh-multimodel-supervisor/pull/8) 的真实创建时间：2026-12-10T09:14:23Z（北京时间 17:14:23）。
 - F05d 最早创建 PR 时间：2026-12-10T09:34:23Z（北京时间 17:34:23）；创建前重新核查三仓库本人全部状态 PR、作者、真实创建时间、base/head 和无重复条件。待时间到达后创建核实，未完成前不开始 F05e。
+- 本次 PR：[PR #9](https://github.com/pdker1/dsh-multimodel-supervisor/pull/9)，base `p2/f/05c-usage-cost`，head `p2/f/05d-supervisor-dashboard`；回读确认 9 项变更文件含 `docs/HANDOFF.md`。
+- 本次 GitHub createdAt：2026-12-10T09:34:52Z（北京时间 17:34:52）。
+- 下一次最早新 PR 时间：2026-12-10T09:54:52Z（北京时间 17:54:52）；F05d PR 核实成功后开始 F05e。
