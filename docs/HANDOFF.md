@@ -2,13 +2,13 @@
 
 ## 当前状态
 
-- 成员：pdker1；角色：F；当前步骤：F05e（可复现离线包验收与交付，已实现、自动化通过；完整宿主/真实模型人工验收阻塞，待 PR）。
+- pdker1 担任角色 F。F05e [PR #10](https://github.com/pdker1/dsh-multimodel-supervisor/pull/10) 已创建并核实。离线验收通过，完整宿主和真实模型验收待完成。
 - 目标仓库：`pdker1/dsh-multimodel-supervisor`，目标分支 `main`。成员已明确将项目由初始团队仓库改为个人新仓库；原仓库与 SVG 项目只读。
 - 已完成：F01 [PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)、F02 [PR #2](https://github.com/pdker1/dsh-multimodel-supervisor/pull/2)、F03 [PR #3](https://github.com/pdker1/dsh-multimodel-supervisor/pull/3)、F04a [PR #4](https://github.com/pdker1/dsh-multimodel-supervisor/pull/4)、F04b [PR #5](https://github.com/pdker1/dsh-multimodel-supervisor/pull/5)、F05a [PR #6](https://github.com/pdker1/dsh-multimodel-supervisor/pull/6)、F05b [PR #7](https://github.com/pdker1/dsh-multimodel-supervisor/pull/7) 已创建并核实；F05c 通过 46 项测试。
 - F05c [PR #8](https://github.com/pdker1/dsh-multimodel-supervisor/pull/8) 已创建并核实；F05d 通过 52 项测试。
 - F05d [PR #9](https://github.com/pdker1/dsh-multimodel-supervisor/pull/9) 已创建并核实。
 - F05e 已通过 53 项源码与 SDK 自动测试、实际压缩包加载调用卸载和客户端 SSR、隔离 profile 安装/卸载脚本的测试替身检查；完整 DSH CLI 安装安全审查阻塞，真实模型端到端联调未执行。
-- 下一步：F05e PR 最早北京时间 2026-12-10 17:54:52，创建前重新核实相关仓库及作者；用户确认可信宿主路径或核实安装遥测来源与数据范围后，再进行真实宿主和已授权模型验收、人工审查。不得提前标记最终签收。
+- 下一步是在可信 DSH 环境中验证安装、卸载、Web 卡片和真实模型协作，之后由人工审查签收。
 
 ## F01 — 原生插件入口与最小调用
 
@@ -457,4 +457,6 @@ AI 检查：核对官方 pinned 宿主包 CLI 源码及 [安装文档](https://d
 ### PR 时间与续接
 
 - 前一 PR [#9](https://github.com/pdker1/dsh-multimodel-supervisor/pull/9) 真实创建于 2026-12-10T09:34:52Z（北京时间 17:34:52）。
-- F05e 最早新 PR：2026-12-10T09:54:52Z（北京时间 17:54:52）；创建前重新核实三仓库本人全状态 PR、真实时间、base/head、身份和无重复。不得提前创建。本 PR 只能交付实际完成的离线验收和待验收说明，不能冒充最终人工签收。
+- F05e [PR #10](https://github.com/pdker1/dsh-multimodel-supervisor/pull/10) 于 2026-12-12T11:01:45Z 创建（北京时间 19:01:45），已超过最早允许时间 2026-12-10T09:54:52Z。创建前已核查三个仓库的全部状态 PR。回读确认作者 pdker1、base `p2/f/05d-supervisor-dashboard`、head `p2/f/05e-final-acceptance` 和 11 个变更文件，含本交接记录。
+- 2026-12-12 复验通过 53 项测试。实际压缩包在 `.acceptance/bundle-QztxxR/`，16 项文件及 SHA-512 与上次一致。CLI 替身验证了安装、卸载、错误版本拒绝和环境恢复。未重试受阻的宿主安装，未调用真实模型 API。
+- 如有后续 PR，本次记录对应的最早时间为 2026-12-12T11:21:45Z（北京时间 19:21:45），届时仍需核查最新记录。
