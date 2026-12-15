@@ -2,13 +2,13 @@
 
 ## 当前状态
 
-- pdker1 担任角色 F。F05e [PR #10](https://github.com/pdker1/dsh-multimodel-supervisor/pull/10) 已创建并核实。离线验收通过，完整宿主和真实模型验收待完成。
+- pdker1 担任角色 F。F05e [PR #10](https://github.com/pdker1/dsh-multimodel-supervisor/pull/10) 已创建并核实。真实 CLI 安装、卸载和 Web 资源检查通过，真实模型验收待完成。
 - 目标仓库：`pdker1/dsh-multimodel-supervisor`，目标分支 `main`。成员已明确将项目由初始团队仓库改为个人新仓库；原仓库与 SVG 项目只读。
 - 已完成：F01 [PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)、F02 [PR #2](https://github.com/pdker1/dsh-multimodel-supervisor/pull/2)、F03 [PR #3](https://github.com/pdker1/dsh-multimodel-supervisor/pull/3)、F04a [PR #4](https://github.com/pdker1/dsh-multimodel-supervisor/pull/4)、F04b [PR #5](https://github.com/pdker1/dsh-multimodel-supervisor/pull/5)、F05a [PR #6](https://github.com/pdker1/dsh-multimodel-supervisor/pull/6)、F05b [PR #7](https://github.com/pdker1/dsh-multimodel-supervisor/pull/7) 已创建并核实；F05c 通过 46 项测试。
 - F05c [PR #8](https://github.com/pdker1/dsh-multimodel-supervisor/pull/8) 已创建并核实；F05d 通过 52 项测试。
 - F05d [PR #9](https://github.com/pdker1/dsh-multimodel-supervisor/pull/9) 已创建并核实。
-- F05e 已通过 53 项源码与 SDK 自动测试、实际压缩包加载调用卸载和客户端 SSR、隔离 profile 安装/卸载脚本的测试替身检查；完整 DSH CLI 安装安全审查阻塞，真实模型端到端联调未执行。
-- 下一步是在可信 DSH 环境中验证安装、卸载、Web 卡片和真实模型协作，之后由人工审查签收。
+- F05e 已通过 53 项源码与 SDK 自动测试、实际压缩包加载调用卸载和客户端 SSR、隔离 profile 安装/卸载脚本的测试替身检查；已在 DSH 0.2.2-rc.5 上复验，真实模型端到端联调未执行。
+- 下一步是在已安装的 DSH 环境中验证会话卡片交互和真实模型协作，之后由人工审查签收。
 
 ## F01 — 原生插件入口与最小调用
 
@@ -460,3 +460,11 @@ AI 检查：核对官方 pinned 宿主包 CLI 源码及 [安装文档](https://d
 - F05e [PR #10](https://github.com/pdker1/dsh-multimodel-supervisor/pull/10) 于 2026-12-12T11:01:45Z 创建（北京时间 19:01:45），已超过最早允许时间 2026-12-10T09:54:52Z。创建前已核查三个仓库的全部状态 PR。回读确认作者 pdker1、base `p2/f/05d-supervisor-dashboard`、head `p2/f/05e-final-acceptance` 和 11 个变更文件，含本交接记录。
 - 2026-12-12 复验通过 53 项测试。实际压缩包在 `.acceptance/bundle-QztxxR/`，16 项文件及 SHA-512 与上次一致。CLI 替身验证了安装、卸载、错误版本拒绝和环境恢复。未重试受阻的宿主安装，未调用真实模型 API。
 - 如有后续 PR，本次记录对应的最早时间为 2026-12-12T11:21:45Z（北京时间 19:21:45），届时仍需核查最新记录。
+
+### 2026-12-15 真实宿主复验（更新此前的安装阻塞记录）
+
+- 用户确认安装风险后，在项目独立目录中安装 Node 24.23.0、DSH 0.2.2-rc.5 和 pnpm 10.33.0。限制 npm 只读官方 registry，核对锁文件中的 742 项来源和 SHA-512 字段，禁用安装脚本，设置 DSH_TELEMETRY_DISABLED=1。未修改系统 Node、全局 PATH 或用户已有 profile。
+- 真实 CLI 暴露三个问题。Windows 拒绝 pnpm 跨目录注册链接，改为 profile 内存储和复制模式。pnpm 10 的 remove 拒绝 --ignore-scripts，改为沿用环境变量。卸载最后一个包会移除 dependencies 字段，检查逻辑和测试替身均已修正。
+- 真实 verify-profile.ps1 的版本检查、初始化、安装、组合配置核验、卸载与移除后配置核验全部通过。pnpm 提示 profile 未单独安装两个 peer，已验证插件与宿主能解析到同一份 dsh-tools 和 schemastery。测试替身和 53 项自动测试均通过。
+- 真实 Web 宿主仅监听 127.0.0.1，认证首页及包含 multimodel_dashboard、multimodel_execute 和 tool.call.toolview 的客户端脚本均返回 HTTP 200。未验证真实模型会话里的操作与历史回放。没有使用 API 密钥或调用付费模型。
+- 更新文档后重新打包，16 个文件，SHA-512 为 `ZvA2l1sDYED26eenaypK5tslRSFrkVn8IPevTvFUai81p0UirO6meLP+31JsTtb9Jk8oAGHorrn/6zM48RSKxQ==`。实包 SDK 及 React SSR 验收、真实 CLI 六步复验通过。剩余人工项目见 docs/ACCEPTANCE.md。

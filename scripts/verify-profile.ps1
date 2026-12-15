@@ -30,7 +30,8 @@ New-Item -ItemType Directory -Path $run | Out-Null
 $isolatedHome = Join-Path $run 'home'
 $profile = Join-Path $isolatedHome 'profiles/web/package.json'
 $name = 'dsh-multimodel-supervisor'
-$envNames = @('DSH_HOME', 'npm_config_offline', 'npm_config_ignore_scripts', 'npm_config_audit', 'npm_config_fund', 'npm_config_update_notifier')
+$envNames = @('DSH_HOME', 'npm_config_offline', 'npm_config_ignore_scripts', 'npm_config_audit', 'npm_config_fund', 'npm_config_update_notifier',
+    'npm_config_store_dir', 'npm_config_node_linker', 'npm_config_package_import_method', 'npm_config_auto_install_peers')
 $previous = @{}
 foreach ($key in $envNames) { $previous[$key] = [Environment]::GetEnvironmentVariable($key, 'Process') }
 
@@ -44,7 +45,7 @@ function Invoke-DshChecked([string]$Label, [string[]]$DshArguments) {
 
 function Assert-Profile([bool]$Expected) {
     $actual = Get-Content -LiteralPath $profile -Raw -Encoding UTF8 | ConvertFrom-Json
-    $hasDependency = $null -ne $actual.dependencies.PSObject.Properties[$name]
+    $hasDependency = $null -ne $actual.dependencies -and $null -ne $actual.dependencies.PSObject.Properties[$name]
     $hasBundle = @($actual.dsh.profile.bundles) -contains $name
     if ($hasDependency -ne $Expected -or $hasBundle -ne $Expected) {
         throw "Unexpected profile dependency or bundle layer registration (expected $Expected)."
@@ -58,6 +59,11 @@ try {
     $env:npm_config_audit = 'false'
     $env:npm_config_fund = 'false'
     $env:npm_config_update_notifier = 'false'
+    # Keep the store within this profile. Windows may deny pnpm's directory links.
+    $env:npm_config_store_dir = '.pnpm-store'
+    $env:npm_config_node_linker = 'hoisted'
+    $env:npm_config_package_import_method = 'copy'
+    $env:npm_config_auto_install_peers = 'false'
     $version = Invoke-DshChecked '00-version' @('--version')
     if ($version.Trim() -ne '0.2.2-rc.5') { throw 'The DSH CLI must be exactly 0.2.2-rc.5; no exemption is allowed.' }
     $null = Invoke-DshChecked '01-baseline' @('--profile', 'web', '--dump-default-config')
@@ -67,7 +73,8 @@ try {
     Assert-Profile $true
     $config = Invoke-DshChecked '03-installed-config' @('--profile', 'web', '--dump-config')
     if ($config -notmatch '(?m)^\s*(?:-\s*)?id:\s+multimodel-supervisor\s*$') { throw 'Plugin row missing from composed config.' }
-    $null = Invoke-DshChecked '04-uninstall' @('plugin', '--profile', 'web', 'remove', $name, '--ignore-scripts')
+    # pnpm 10 remove reads npm_config_ignore_scripts but rejects the CLI flag.
+    $null = Invoke-DshChecked '04-uninstall' @('plugin', '--profile', 'web', 'remove', $name)
     Assert-Profile $false
     $config = Invoke-DshChecked '05-removed-config' @('--profile', 'web', '--dump-config')
     if ($config -match '(?m)^\s*(?:-\s*)?id:\s+multimodel-supervisor\s*$') { throw 'Plugin row remains after removal.' }

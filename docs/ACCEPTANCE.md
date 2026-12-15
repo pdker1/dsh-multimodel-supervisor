@@ -26,7 +26,7 @@ $bundle = 'C:\path\to\dsh-multimodel-supervisor-0.1.0.tgz'
 pwsh -NoProfile -File scripts/verify-profile.ps1 -BundlePath $bundle
 ```
 
-该脚本创建唯一隔离 `DSH_HOME`，使用固定 `web` profile；调用实际 CLI dump、add、dump、remove、dump，核查 profile manifest 和组合配置前后一致。只使用 pnpm 离线模式、禁止安装脚本；不触碰用户原有 profile、原有运行进程或模型服务。结束恢复当前进程原环境变量，保留临时目录及每步日志，不自动删除。需要 Node 启动器时可指定 `-DshCommand` 与 `-DshPrefixArgs`。完整宿主安装不属于此脚本；配置成功也不是实际 Web 组件挂载的证明。该脚本已在开发环境通过 PowerShell 语法检查及程序化 CLI **测试替身**的正常安装/卸载、错误版本拒绝和环境恢复检查；真实 CLI 流程待可信宿主可用后运行。离线复现替身检查：`pwsh -NoProfile -File scripts/test-profile-fixture.ps1 -BundlePath $bundle`（不会运行真实 DSH）。
+该脚本创建唯一隔离 `DSH_HOME`，使用固定 `web` profile；调用实际 CLI dump、add、dump、remove、dump，核查 profile manifest 和组合配置前后一致。只使用 pnpm 离线模式、禁止安装脚本；不触碰用户原有 profile、原有运行进程或模型服务。结束恢复当前进程原环境变量，保留临时目录及每步日志，不自动删除。需要 Node 启动器时可指定 `-DshCommand` 与 `-DshPrefixArgs`。完整宿主安装不属于此脚本；配置成功也不是实际 Web 组件挂载的证明。该脚本已在开发环境通过 PowerShell 语法检查及程序化 CLI **测试替身**的正常安装/卸载、错误版本拒绝和环境恢复检查；Windows 上使用真实 DSH 0.2.2-rc.5 和 pnpm 10.33.0 已通过全部六步。脚本采用独立存储目录、复制模式和提升式布局。请确保插件能解析到宿主的 dsh-tools 和 schemastery 两个共享依赖。离线复现替身检查：`pwsh -NoProfile -File scripts/test-profile-fixture.ps1 -BundlePath $bundle`（不会运行真实 DSH）。
 
 用户实际使用时，在目标 DSH profile 中确认已授权安装后，可通过 `dsh plugin --profile web add file:/<absolute-archive-path>` 安装本地压缩包，再通过 `dsh plugin --profile web remove dsh-multimodel-supervisor` 卸载。Windows `file:C:/...`，包含空格整个参数需加引号。离线及禁脚本参数优先参照上述脚本。首次安装的 profile 名必须与实际启动的 profile 一致。不要直接将演示替换真实项目的既有配置；桌面版的专用 profile 安装方式需按对应官方文档单独核实。不要把 `allow-version --accept-risk` 作为普通安装的一部分。
 
@@ -56,8 +56,9 @@ pwsh -NoProfile -File scripts/verify-profile.ps1 -BundlePath $bundle
 
 - [x] 源码入口 / 路由 / 原生委派 / 独立审核 / 有限返工 / 受控并行 / 用量 / Web 管理卡片的自动化测试。
 - [x] 实际包白名单检查、实际包 host/client 导出、SDK 加载/调用/卸载、React SSR 验证（`npm run verify:bundle`）。
-- [ ] 可信完整 DSH CLI 的隔离 profile 安装/卸载与真正 Web 宿主加载。
+- [x] 真实 DSH CLI 隔离 profile 安装、卸载与 Web 宿主页面及客户端资源检查。
+- [ ] 实际会话中的卡片交互、历史回放和卸载后重启检查。
 - [ ] 实际授权模型的多模型执行、人工确认独立审核与返工/取消、真实账单对照及 Web 记录回放。
 - [ ] 人工代码审查与签收；由用户确认是否合并、发布，不在开发 PR 中自动完成。
 
-完整宿主安装在本开发环境被安全审查阻断，因为安装触发来源/数据范围未确认的遥测请求。没有绕过该限制、没有使用实际模型凭据、没有进行完整宿主或真实模型端到端测试。详见 `docs/HANDOFF.md` 的真实执行证据。
+2026-12-15 已在 Windows 上安装固定版本宿主。回环地址上的认证首页和包含监工插件的客户端脚本均返回 HTTP 200。未调用付费模型。验收细节见源码仓库中的 `docs/HANDOFF.md`。

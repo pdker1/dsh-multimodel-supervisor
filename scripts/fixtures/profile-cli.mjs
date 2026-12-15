@@ -16,7 +16,7 @@ if (args[0] === '--version') {
 } else if (args.join(' ') === '--profile web --dump-default-config') {
   assert.equal(existsSync(file), false)
   mkdirSync(dir, { recursive: true })
-  writeFileSync(file, JSON.stringify({ dependencies: { '@deepseek-ai/dsh-base': '0.2.2-rc.5' }, dsh: { profile: { bundles: ['@deepseek-ai/dsh-base'] } } }))
+  writeFileSync(file, JSON.stringify({ dependencies: {}, dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] } } }))
   console.log('- id: base')
 } else {
   const manifest = JSON.parse(readFileSync(file, 'utf8'))
@@ -30,10 +30,11 @@ if (args[0] === '--version') {
     console.log('fixture installed')
   } else if (args.join(' ') === '--profile web --dump-config') {
     console.log('- id: base')
-    if (manifest.dependencies[name]) console.log('- id: multimodel-supervisor\n  name: dsh-multimodel-supervisor')
-  } else if (args.join(' ') === `plugin --profile web remove ${name} --ignore-scripts`) {
+    if (manifest.dependencies?.[name]) console.log('- id: multimodel-supervisor\n  name: dsh-multimodel-supervisor')
+  } else if (args.join(' ') === `plugin --profile web remove ${name}`) {
     assert.ok(manifest.dependencies[name])
     delete manifest.dependencies[name]
+    if (!Object.keys(manifest.dependencies).length) delete manifest.dependencies
     manifest.dsh.profile.bundles = manifest.dsh.profile.bundles.filter(x => x !== name)
     writeFileSync(file, JSON.stringify(manifest))
     console.log('fixture removed')

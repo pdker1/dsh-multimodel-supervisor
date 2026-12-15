@@ -5,7 +5,7 @@ DeepSeek Harness multi-model collaboration, independent review and supervised ex
 
 目标：主模型拆解任务，小模型执行，强模型独立审查；审核拒绝后自动返工，并支持受控并行、智能模型选择、成本记录和可视化管理。
 
-**当前阶段 F05e：可复现包验收与交付。** F01–F05d 的入口、规划、执行、审查、有限返工、受控并行、模型路由、Token 用量、成本估算及可视化管理继续可用。新增离线包验收脚本、隔离 profile 安装/卸载检查脚本和真实模型协作演示指南；完整宿主及实际模型联调须单独确认、当前未完成。
+**当前阶段 F05e：可复现包验收与交付。** F01–F05d 的入口、规划、执行、审查、有限返工、受控并行、模型路由、Token 用量、成本估算及可视化管理继续可用。新增离线包验收脚本、隔离 profile 安装/卸载检查脚本和真实模型协作演示指南；真实 CLI 安装、卸载及 Web 资源检查已通过，实际模型联调待完成。
 
 ### 适用版本
 
@@ -164,7 +164,7 @@ Lead 根据用户需求判断任务类型与难度，将任务的 `worker` 设�
 
 客户端入口 `./client` 使用 DSH 0.2.2-rc.5 的 `dsh.client` 模块及 `@deepseek-ai/dsh-client-ui-tool` 原生插槽，沿用宿主 React 和主题，并不创建额外网页服务。面板不编辑配置、不发起执行、不批准工具权限、不取消任务；仍从 profile、会话命令和 DSH 原生操作完成这些动作。只保留当前 live 会话最近一次执行的内存快照；不扫描历史会话、不保存完整任务报告。展示层仅限必要字段、长度和条数，凭据样式文本脱敏，具体完整记录仍由原生 DSH 管理。不是完整 DLP。
 
-已采用真实 React 组件、真实 SDK、受控模型替身及合成数据浏览器预览验证；完整 DSH Web 宿主加载和真实模型端到端调用仍待 F05e 验收。参考 [工具编写](https://deepseek-harness.github.io/deepseek-harness/en/reference/cookbook/adding-a-tool) 与 [客户端模块](https://deepseek-harness.github.io/deepseek-harness/en/reference/subsystems/client-modules)。
+已采用真实 React 组件、真实 SDK、受控模型替身及合成数据浏览器预览验证；已在 DSH Web 宿主验证页面和客户端脚本，真实模型调用和会话内卡片交互待验收。参考 [工具编写](https://deepseek-harness.github.io/deepseek-harness/en/reference/cookbook/adding-a-tool) 与 [客户端模块](https://deepseek-harness.github.io/deepseek-harness/en/reference/subsystems/client-modules)。
 
 ### 取消、异常和隐私边界
 
