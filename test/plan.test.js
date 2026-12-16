@@ -1,0 +1,116 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { normalizeConfig, modelStatus, preparePlan } from '../src/plan.js'
+import { Context } from '@deepseek-ai/cordis'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import ToolsService from '@deepseek-ai/dsh-tools'
+import * as nativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as supervisor from '../src/index.js'
+
+const roleInput = {
+  leadProvider: 'gateway-a',
+  leadModel: 'strong-model',
+  workers: [
+    { id: 'code', provider: 'gateway-a', model: 'small-code-model' },
+    { id: 'research', provider: 'gateway-b', model: 'small-general-model' },
+  ],
+}
+const task = {
+  title: '实现计算函数',
+  instruction: '保留中文和换行。\n```js\nreturn 1 + 1\n```',
+  scope: 'src/calc.js',
+  criteria: '输入边界测试通过\n不得修改其他文件。',
+  worker: 'code',
+}
+const input = {
+  goal: '协作完成\n计算模块',
+  acceptance: '检查全部测试\n输出明确证据',
+  tasks: [task, { ...task, title: '检查资料', worker: 'research' }],
+}
+
+test('roles are explicitly configured; the reviewer defaults to the lead', () => {
+  const roles = normalizeConfig(roleInput)
+  assert.equal(modelStatus(roles).ready, true)
+  assert.deepEqual(roles.reviewer, roles.lead)
+  assert.equal(modelStatus(normalizeConfig()).ready, false)
+  const independent = normalizeConfig({
+    ...roleInput, reviewerProvider: 'gateway-c', reviewerModel: 'strong-reviewer',
+  })
+  assert.equal(independent.reviewer.model, 'strong-reviewer')
+})
+
+test('reject ambiguous and invalid roles before planning', () => {
+  assert.throws(() => normalizeConfig({ ...roleInput, leadModel: '' }), /both a provider and model/)
+  assert.throws(() => normalizeConfig({ ...roleInput, reviewerModel: 'reviewer' }), /both a provider and model/)
+  assert.throws(() => normalizeConfig({ ...roleInput, workers: [roleInput.workers[0], roleInput.workers[0]] }), /unique/)
+  assert.throws(() => normalizeConfig({ ...roleInput, workers: [{ id: 'lead', provider: 'a', model: 'b' }] }), /reserved/)
+  assert.throws(() => normalizeConfig({ ...roleInput, workers: [{ id: 'code', provider: 'gateway-a', model: 'strong-model' }] }), /different model/)
+  assert.throws(() => normalizeConfig({ ...roleInput, maxTasks: 0 }), /integer/)
+})
+
+test('ordered preview preserves multiline Chinese, code, and assigned provider routes', () => {
+  const plan = preparePlan(input, normalizeConfig(roleInput))
+  assert.equal(plan.status, 'preview')
+  assert.equal(plan.goal, input.goal)
+  assert.equal(plan.tasks[0].instruction, task.instruction)
+  assert.equal(plan.tasks[0].criteria, task.criteria)
+  assert.deepEqual(plan.tasks.map(x => x.id), ['task-1', 'task-2'])
+  assert.equal(plan.tasks[1].worker.provider, 'gateway-b')
+  assert.equal(plan.tasks[0].worker.model, 'small-code-model')
+  assert.deepEqual(preparePlan(input, normalizeConfig(roleInput)), plan)
+})
+
+test('reject missing or oversized fields and tasks assigned outside the role configuration', () => {
+  const roles = normalizeConfig(roleInput)
+  assert.throws(() => preparePlan(input, normalizeConfig()), /Complete model-role/)
+  assert.throws(() => preparePlan({ ...input, goal: ' ' }, roles), /goal/)
+  assert.throws(() => preparePlan({ ...input, acceptance: undefined }, roles), /acceptance/)
+  assert.throws(() => preparePlan({ ...input, tasks: [] }, roles), /ordered tasks/)
+  assert.throws(() => preparePlan({ ...input, tasks: [{ ...task, criteria: '' }] }, roles), /criteria/)
+  assert.throws(() => preparePlan({ ...input, tasks: [{ ...task, scope: undefined }] }, roles), /scope/)
+  assert.throws(() => preparePlan({ ...input, tasks: [{ ...task, worker: 'arbitrary' }] }, roles), /configured worker/)
+  assert.throws(() => preparePlan({ ...input, tasks: [{ ...task, instruction: 'x'.repeat(4001) }] }, roles), /4000/)
+  assert.throws(() => preparePlan(input, normalizeConfig({ ...roleInput, maxTasks: 1 })), /1–1/)
+})
+
+test('real DSH SDK validates configuration, status and preview, including failed input', { timeout: 15000 }, async () => {
+  const ctx = new Context()
+  const fibers = []
+  try {
+    fibers.push(await ctx.plugin(SystemPrompt, {}))
+    fibers.push(await ctx.plugin(ToolsService))
+    fibers.push(await ctx.plugin(nativeExecutor))
+    let i = 0
+    const call = async (name, args) => {
+      const batch = await ctx.tools.execute({
+        calls: [{ type: 'tool-call', id: `f02-${++i}`, name, arguments: JSON.stringify(args) }],
+        signal: new AbortController().signal,
+      })
+      return batch.results[0].result
+    }
+    const unconfiguredPlugin = await ctx.plugin(supervisor)
+    fibers.push(unconfiguredPlugin)
+    const unconfigured = await call('multimodel_status', {})
+    assert.equal(unconfigured.isError, false)
+    assert.equal(unconfigured.value.ready, false)
+    assert.equal((await call('multimodel_plan', input)).isError, true)
+    await unconfiguredPlugin.dispose()
+    fibers.pop()
+
+    fibers.push(await ctx.plugin(supervisor, roleInput))
+    const status = await call('multimodel_status', {})
+    assert.equal(status.isError, false)
+    assert.equal(status.value.ready, true)
+    assert.equal(status.value.reviewer.model, 'strong-model')
+    const plan = await call('multimodel_plan', input)
+    assert.equal(plan.isError, false)
+    assert.deepEqual(plan.value, preparePlan(input, normalizeConfig(roleInput)))
+    assert.deepEqual(JSON.parse(plan.content[0].text), plan.value)
+    const unknown = await call('multimodel_plan', { ...input, tasks: [{ ...task, worker: 'unknown' }] })
+    assert.equal(unknown.isError, true)
+    const missing = await call('multimodel_plan', { ...input, tasks: [{ ...task, scope: undefined }] })
+    assert.equal(missing.isError, true)
+  } finally {
+    for (const fiber of fibers.reverse()) await fiber.dispose()
+  }
+})
