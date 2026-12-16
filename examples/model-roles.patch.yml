@@ -17,3 +17,5 @@
     maxTasks: 6
     # Additional attempts per task after a valid, actionable revise verdict.
     maxRevisions: 2
+    # Concurrency only for explicitly independent tasks with declared paths.
+    maxParallel: 2

@@ -4,6 +4,7 @@
  */
 
 import { assertNoCredentials } from './privacy.js'
+import { buildBatches, normalizeParallelTask } from './schedule.js'
 
 const aliasPattern = /^[a-z][a-z0-9-]{0,31}$/
 const MAX_FIELD_CHARS = 4000
@@ -36,13 +37,16 @@ export function normalizeConfig(input = {}) {
   const {
     leadProvider = '', leadModel = '',
     reviewerProvider = '', reviewerModel = '',
-    workers = [], maxTasks = 6, maxRevisions = 2,
+    workers = [], maxTasks = 6, maxRevisions = 2, maxParallel = 2,
   } = input
   if (!Number.isSafeInteger(maxTasks) || maxTasks < 1 || maxTasks > 12) {
     throw new Error('maxTasks must be an integer from 1 through 12.')
   }
   if (!Number.isSafeInteger(maxRevisions) || maxRevisions < 0 || maxRevisions > 5) {
     throw new Error('maxRevisions must be an integer from 0 through 5.')
+  }
+  if (!Number.isSafeInteger(maxParallel) || maxParallel < 1 || maxParallel > 4) {
+    throw new Error('maxParallel must be an integer from 1 through 4.')
   }
   if (!Array.isArray(workers) || workers.length > 12) {
     throw new Error('workers must be a list of at most 12 model roles.')
@@ -64,7 +68,7 @@ export function normalizeConfig(input = {}) {
     seen.add(id)
     return assertNoCredentials({ id, ...assigned })
   })
-  return { lead, reviewer, workers: normalizedWorkers, maxTasks, maxRevisions }
+  return { lead, reviewer, workers: normalizedWorkers, maxTasks, maxRevisions, maxParallel }
 }
 
 export function modelStatus(config) {
@@ -76,6 +80,7 @@ export function modelStatus(config) {
     workers: config.workers.map(worker => ({ ...worker })),
     maxTasks: config.maxTasks,
     maxRevisions: config.maxRevisions,
+    maxParallel: config.maxParallel,
     message: ready
       ? 'Role configuration is complete. Runtime model availability has not been checked.'
       : 'Set the lead provider/model and at least one worker in the plugin configuration.',
@@ -103,6 +108,7 @@ export function preparePlan(input, config) {
       scope: text(task.scope, `${id}.scope`),
       criteria: text(task.criteria, `${id}.criteria`),
       worker: { ...worker },
+      ...normalizeParallelTask(task, id),
     }
   })
   return {
@@ -112,6 +118,8 @@ export function preparePlan(input, config) {
     lead: { ...config.lead },
     reviewer: { ...config.reviewer },
     maxRevisions: config.maxRevisions,
+    maxParallel: config.maxParallel,
     tasks,
+    batches: buildBatches(tasks, config.maxParallel),
   }
 }

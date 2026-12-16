@@ -35,6 +35,21 @@ const secondReport = { ...firstReport, summary: '完成资料检查', deliverabl
 const pass = { decision: 'approved', summary: '独立检查通过', issues: [], evidence: ['复核产物及边界测试'] }
 const revise = { decision: 'revise', summary: '边界处理需要改进', issues: ['空输入测试失败'], evidence: ['检查边界行为'] }
 const complete = report => ({ stopReason: 'completed', output: [], structured: report })
+const deferred = () => {
+  let resolve
+  let reject
+  const promise = new Promise((a, b) => { resolve = a; reject = b })
+  return { promise, resolve, reject }
+}
+const parallelInput = {
+  ...input,
+  tasks: [
+    { ...task, parallelGroup: 'independent', readPaths: ['docs/spec.md'], writePaths: ['src/calc.js'] },
+    { ...input.tasks[1], parallelGroup: 'independent', readPaths: ['docs/spec.md'], writePaths: ['test/fixtures.js'] },
+    { ...task, title: '整合', scope: 'src/index.js' },
+  ],
+}
+const parallelPlan = preparePlan(parallelInput, normalizeConfig(roleInput))
 
 /**
  * The injected model-execution boundary stands in for external model calls.
@@ -137,6 +152,184 @@ test('native delegation uses different routes, caller delivery and reviewed seri
   assert.match(f.requests[4].prompt[0].text, /test\/calc\.test\.js/)
   assert.deepEqual(result.tasks[0].report, firstReport)
   assert.deepEqual(result.tasks[0].review, pass)
+})
+
+test('independent workers really overlap; no review or next batch until every sibling settles and reviews pass', { timeout: 3000 }, async () => {
+  const w1 = deferred(), w2 = deferred(), bothStarted = deferred(), secondDisposed = deferred()
+  const finishSecondCleanup = deferred(), thirdReport = { ...firstReport, summary: 'integration implementation' }
+  const f = fixture({
+    outcomes: [w1.promise, w2.promise, complete(pass), complete(pass), complete(thirdReport), complete(pass), complete(pass)],
+    onResult(index) { if (index === 2) bothStarted.resolve() },
+    onDispose(index) {
+      if (index === 2) { secondDisposed.resolve(); return finishSecondCleanup.promise }
+    },
+  })
+  const resultPromise = executePlan(f.ctx, f.parent, parallelPlan, new AbortController().signal)
+  try {
+    await bothStarted.promise
+    assert.equal(f.requests.length, 2)
+    assert.ok(f.requests.every(r => r.outputSchema === WORK_REPORT_SCHEMA))
+    const data = f.requests.map(r => JSON.parse(r.prompt[0].text.split('Plan data (JSON):\n')[1]))
+    assert.deepEqual(data.map(d => d.previousHandoffs), [[], []])
+    assert.deepEqual(data[0].task.writePaths, ['src/calc.js'])
+    w2.resolve(complete(secondReport))
+    await secondDisposed.promise
+    w1.resolve(complete(firstReport))
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(f.requests.length, 2, 'must wait for delayed sibling cleanup too')
+    finishSecondCleanup.resolve()
+    const result = await resultPromise
+    assert.equal(result.status, 'approved')
+    assert.deepEqual(result.tasks.map(row => [row.id, row.batchId, row.sessionId, row.reviewSessionId]), [
+      ['task-1', 'batch-1', 'child-1', 'child-3'], ['task-2', 'batch-1', 'child-2', 'child-4'],
+      ['task-3', 'batch-2', 'child-5', 'child-6'],
+    ])
+    const laterData = JSON.parse(f.requests[4].prompt[0].text.split('Plan data (JSON):\n')[1])
+    assert.deepEqual(laterData.previousHandoffs.map(h => h.taskId), ['task-1', 'task-2'])
+    assert.equal(result.integration.reviewSessionId, 'child-7')
+  } finally {
+    w1.resolve(complete(firstReport)); w2.resolve(complete(secondReport)); finishSecondCleanup.resolve()
+    await resultPromise.catch(() => {})
+  }
+})
+
+test('batch split enforces the cap, waits for review/revision and preserves handoff order', async () => {
+  const grouped = { ...parallelInput, tasks: [
+    ...parallelInput.tasks.slice(0, 2), { ...parallelInput.tasks[0], writePaths: ['src/third.js'] },
+  ] }
+  const configured = preparePlan(grouped, normalizeConfig(roleInput))
+  const f = fixture({ outcomes: [
+    complete(firstReport), complete(secondReport), complete(revise), complete(firstReport), complete(pass), complete(pass),
+    complete(firstReport), complete(pass), complete(pass),
+  ] })
+  const result = await executePlan(f.ctx, f.parent, configured, new AbortController().signal)
+  assert.equal(result.status, 'approved')
+  assert.equal(result.maxParallel, 2)
+  assert.deepEqual(result.batches.map(b => b.taskIds), [['task-1', 'task-2'], ['task-3']])
+  assert.deepEqual(f.requests.map(r => r.agentOptions.model), [
+    'small-code', 'small-research', 'strong', 'small-code', 'strong', 'strong', 'small-code', 'strong', 'strong',
+  ])
+  assert.equal(result.tasks[0].attempts.length, 2)
+  assert.match(f.requests[3].prompt[0].text, /revisionFeedback/)
+  assert.match(f.requests[3].prompt[0].text, /writePaths/)
+  assert.deepEqual(result.tasks.map(r => r.id), ['task-1', 'task-2', 'task-3'])
+  assert.ok(f.events.indexOf('dispose:6') < f.events.indexOf('start:7'))
+  const serial = preparePlan(grouped, normalizeConfig({ ...roleInput, maxParallel: 1 }))
+  const sequential = fixture({ outcomes: [
+    complete(firstReport), complete(pass), complete(secondReport), complete(pass), complete(firstReport), complete(pass), complete(pass),
+  ] })
+  assert.equal((await executePlan(sequential.ctx, sequential.parent, serial, new AbortController().signal)).status, 'approved')
+  assert.ok(sequential.events.indexOf('dispose:1') < sequential.events.indexOf('start:2'))
+})
+
+test('maximum configured concurrency is four and larger groups split without oversubscribing', async () => {
+  const grouped = { ...parallelInput, tasks: Array.from({ length: 5 }, (_, i) => ({
+    ...parallelInput.tasks[0], writePaths: [`src/independent-${i}.js`],
+  })) }
+  const configured = preparePlan(grouped, normalizeConfig({ ...roleInput, maxParallel: 4 }))
+  let active = 0, peak = 0
+  const f = fixture({
+    outcomes: [
+      ...Array(4).fill(complete(firstReport)), ...Array(4).fill(complete(pass)),
+      complete(firstReport), complete(pass), complete(pass),
+    ],
+    onStart() { peak = Math.max(peak, ++active) },
+    onDispose() { active-- },
+  })
+  const result = await executePlan(f.ctx, f.parent, configured, new AbortController().signal)
+  assert.equal(result.status, 'approved')
+  assert.equal(peak, 4)
+  assert.equal(active, 0)
+  assert.deepEqual(result.batches.map(b => b.taskIds.length), [4, 1])
+  assert.equal(f.requests.length, 11)
+})
+
+test('conflicting declaration or unavailable route prevents the entire plan from starting', async () => {
+  const f = fixture()
+  const bad = structuredClone(parallelPlan)
+  bad.tasks[1].readPaths = ['SRC']
+  // Even a forged precomputed schedule cannot bypass declaration checks.
+  bad.batches = [{ id: 'bad', taskIds: ['task-1'] }]
+  await assert.rejects(executePlan(f.ctx, f.parent, bad, new AbortController().signal), /Parallel scope conflict/)
+  assert.equal(f.requests.length, 0)
+  const laterConflict = structuredClone(parallelPlan)
+  laterConflict.tasks.reverse()
+  laterConflict.tasks[1].readPaths = ['src']
+  await assert.rejects(executePlan(f.ctx, f.parent, laterConflict, new AbortController().signal), /Parallel scope conflict/)
+  assert.equal(f.requests.length, 0)
+  const denied = fixture({ invalidModel: 'small-research' })
+  await assert.rejects(executePlan(denied.ctx, denied.parent, parallelPlan, new AbortController().signal), /unavailable route/)
+  assert.equal(denied.requests.length, 0)
+})
+
+test('worker failure waits for in-flight peer and keeps the peer candidate unapproved', { timeout: 3000 }, async () => {
+  const peer = deferred(), firstDisposed = deferred()
+  const secret = 'sk-' + 'fakecredentialonlyfortests12345'
+  const f = fixture({
+    outcomes: [complete({ ...firstReport, summary: secret }), peer.promise],
+    onDispose(index) { if (index === 1) firstDisposed.resolve() },
+  })
+  let done = false
+  const resultPromise = executePlan(f.ctx, f.parent, parallelPlan, new AbortController().signal).then(v => { done = true; return v })
+  try {
+    await firstDisposed.promise
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(done, false)
+    assert.equal(f.requests.length, 2)
+    peer.resolve(complete(secondReport))
+    const result = await resultPromise
+    assert.equal(result.status, 'needs_lead')
+    assert.equal(result.tasks.length, 2)
+    assert.match(result.tasks[0].failure, /credential/)
+    assert.match(result.tasks[1].failure, /unreviewed/)
+    assert.equal(result.tasks[1].review, undefined)
+    assert.equal(f.requests.length, 2)
+    assert.ok(!JSON.stringify(result).includes(secret))
+  } finally { peer.resolve(complete(secondReport)); await resultPromise.catch(() => {}) }
+})
+
+test('blocked reviewer skips remaining sibling review and prevents later batches', async () => {
+  const f = fixture({ outcomes: [complete(firstReport), complete(secondReport), complete({ ...pass, decision: 'blocked' })] })
+  const result = await executePlan(f.ctx, f.parent, parallelPlan, new AbortController().signal)
+  assert.equal(result.status, 'needs_lead')
+  assert.equal(result.tasks.length, 2)
+  assert.match(result.tasks[1].failure, /unreviewed/)
+  assert.equal(f.requests.length, 3)
+  assert.equal(result.integration, undefined)
+})
+
+test('caller cancellation drains every pending worker before execution returns', { timeout: 3000 }, async () => {
+  const controller = new AbortController()
+  const both = deferred(), cleanupEntered = deferred(), cleanup = deferred(), pending = deferred()
+  const f = fixture({
+    outcomes: [pending.promise, pending.promise],
+    onResult(index) { if (index === 2) both.resolve() },
+    onDispose(index) { if (index === 2) { cleanupEntered.resolve(); return cleanup.promise } },
+  })
+  let done = false
+  const execution = executePlan(f.ctx, f.parent, parallelPlan, controller.signal).finally(() => { done = true })
+  const rejected = assert.rejects(execution, { name: 'AbortError' })
+  try {
+    await both.promise
+    controller.abort(new DOMException('Stop', 'AbortError'))
+    await cleanupEntered.promise
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(done, false)
+    assert.equal(f.requests.length, 2)
+    cleanup.resolve()
+    await rejected
+    assert.equal(f.events.filter(e => e.startsWith('dispose:')).length, 2)
+  } finally { controller.abort(); pending.resolve(complete(firstReport)); cleanup.resolve(); await rejected.catch(() => {}) }
+})
+
+test('native cancellation of one worker propagates to pending siblings', { timeout: 3000 }, async () => {
+  const pending = deferred()
+  const f = fixture({ outcomes: [new DOMException('Cancelled', 'AbortError'), pending.promise] })
+  try {
+    await assert.rejects(executePlan(f.ctx, f.parent, parallelPlan, new AbortController().signal), { name: 'AbortError' })
+    assert.equal(f.requests.length, 2)
+    assert.equal(f.events.filter(e => e.startsWith('dispose:')).length, 2)
+  } finally { pending.resolve(complete(firstReport)) }
 })
 
 test('reject unauthorized routes, wrong lead, disabled delegation and unavailable models before any child starts', async () => {
@@ -386,10 +579,13 @@ test('cancellation during the final reviewer cleanup does not report approval', 
 test('real SDK exposes execution only with native dependencies and validates its canonical result', { timeout: 15000 }, async () => {
   const ctx = new Context()
   const fibers = []
+  const pending = deferred(), parallelStarted = deferred()
   const f = fixture({ outcomes: [
     complete(firstReport), complete(revise), complete(firstReport), complete(pass),
     complete(secondReport), complete(pass), complete(pass),
-  ] })
+    pending.promise, complete(secondReport), complete(pass), complete(pass),
+    complete(firstReport), complete(pass), complete(pass),
+  ], onResult(index) { if (index === 9) parallelStarted.resolve() } })
   try {
     fibers.push(await ctx.plugin(SystemPrompt, {}))
     fibers.push(await ctx.plugin(ToolsService))
@@ -424,6 +620,28 @@ test('real SDK exposes execution only with native dependencies and validates its
     assert.equal(value.tasks[0].attempts.length, 2)
     assert.equal(value.tasks[0].attempts[0].status, 'revise')
     assert.deepEqual(validateJsonSchemaValue(definition.output.schema, value), [])
+    const previewBatch = await ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: 'f05a-plan', name: 'multimodel_plan', arguments: JSON.stringify(parallelInput) }],
+      signal,
+    })
+    const preview = previewBatch.results[0].result
+    assert.equal(preview.isError, false)
+    assert.deepEqual(preview.value.batches, parallelPlan.batches)
+    let parallel
+    try {
+      parallel = definition.execute(parallelInput, { agent: f.parent, signal })
+      await parallelStarted.promise
+      // Separate root sessions may still share the workspace: one plan lock.
+      await assert.rejects(definition.execute(input, { agent: { ...f.parent, id: 'another-root' }, signal }), /active multi-model execution/)
+      pending.resolve(complete(firstReport))
+      const parallelValue = await parallel
+      assert.equal(parallelValue.status, 'approved')
+      assert.deepEqual(validateJsonSchemaValue(definition.output.schema, parallelValue), [])
+      assert.deepEqual(parallelValue.tasks.map(row => row.batchId), ['batch-1', 'batch-1', 'batch-2'])
+    } finally {
+      pending.resolve(complete(firstReport))
+      await parallel?.catch(() => {})
+    }
     await dependencies.dispose()
     fibers.pop()
     assert.equal(ctx.tools.get('multimodel_execute'), undefined)
