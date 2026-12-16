@@ -48,6 +48,24 @@ test('reject ambiguous and invalid roles before planning', () => {
   assert.throws(() => normalizeConfig({ ...roleInput, maxTasks: 0 }), /integer/)
 })
 
+test('revision cap is configuration-only and credential-like input is rejected without echoing it', () => {
+  assert.equal(modelStatus(normalizeConfig(roleInput)).maxRevisions, 2)
+  for (const maxRevisions of [-1, 6, 1.5, NaN, '2']) {
+    assert.throws(() => normalizeConfig({ ...roleInput, maxRevisions }), /maxRevisions/)
+  }
+  const config = normalizeConfig({ ...roleInput, maxRevisions: 0 })
+  assert.equal(preparePlan({ ...input, maxRevisions: 100 }, config).maxRevisions, 0)
+  const secret = 'sk-' + 'fakecredentialonlyfortests12345'
+  const errors = [
+    () => normalizeConfig({ ...roleInput, leadModel: secret }),
+    () => preparePlan({ ...input, goal: secret }, config),
+    () => preparePlan({ ...input, tasks: [{ ...task, instruction: 'password: ' + 'fakepasswordonlyfortests' }] }, config),
+  ]
+  for (const call of errors) {
+    assert.throws(call, error => /Potential credential/.test(error.message) && !error.message.includes(secret) && !error.message.includes('fakepassword'))
+  }
+})
+
 test('ordered preview preserves multiline Chinese, code, and assigned provider routes', () => {
   const plan = preparePlan(input, normalizeConfig(roleInput))
   assert.equal(plan.status, 'preview')

@@ -17,6 +17,7 @@ export const Config = Schema.object({
     model: Schema.string().required(),
   })).default([]),
   maxTasks: Schema.number().default(6),
+  maxRevisions: Schema.number().default(2),
 })
 
 const string = { type: 'string', required: true }
@@ -78,6 +79,19 @@ const executionRowSchema = {
     id: string, title: string,
     worker: { ...workerSchema, required: true },
     status: { ...string, enum: ['approved', 'blocked'] },
+    attempts: {
+      type: 'array', required: true,
+      items: {
+        type: 'object', additionalProperties: false,
+        properties: {
+          attempt: { type: 'number', required: true },
+          status: { ...string, enum: ['approved', 'revise', 'blocked'] },
+          sessionId: { type: 'string' },
+          report: reportSchema,
+          ...reviewFields,
+        },
+      },
+    },
     sessionId: { type: 'string' },
     report: reportSchema,
     ...reviewFields,
@@ -127,6 +141,7 @@ export function apply(ctx, input = {}) {
           reviewer: routeSchema,
           workers: { type: 'array', items: workerSchema, required: true },
           maxTasks: { type: 'number', required: true },
+          maxRevisions: { type: 'number', required: true },
           message: string,
         },
       },
@@ -150,6 +165,7 @@ export function apply(ctx, input = {}) {
           goal: string, acceptance: string,
           lead: { ...routeSchema, required: true },
           reviewer: { ...routeSchema, required: true },
+          maxRevisions: { type: 'number', required: true },
           tasks: { type: 'array', items: taskSchema, required: true },
         },
       },
@@ -165,7 +181,7 @@ export function apply(ctx, input = {}) {
     const busy = new Set()
     scope.tools.register(defineTool({
       name: 'multimodel_execute',
-      description: 'Execute an explicitly requested multi-model plan using the configured lead, authorized native spawn workers and independent strong-model reviewer. Check multimodel_status, preview the plan first, then pass the same goal, acceptance and ordered tasks. Workers may modify files within existing DSH permissions. Only the root lead may execute. Every task must have an evidence-based independent review before later tasks start; a separate final audit checks the combined result. status=approved means all review gates passed; needs_lead means incomplete or rejected work and the lead must inspect/resolve the issues. No automatic rework yet. Respect plan mode and do not start implementation when only planning is authorized.',
+      description: 'Execute an explicitly requested multi-model plan using the configured lead, authorized native spawn workers and independent strong-model reviewer. Check multimodel_status, preview the plan first, then pass the same goal, acceptance and ordered tasks. Workers may modify files within existing DSH permissions. Only the root lead may execute. Every task must receive evidence-based independent approval before later tasks start. Only an explicit actionable revise verdict allows scoped rework by the same worker, bounded by maxRevisions, with a fresh independent review. A separate final audit checks the combined result; failed final audit requires lead intervention. Approved means all gates passed; needs_lead means incomplete or rejected work. Never include credentials. Respect plan mode and do not start implementation when only planning is authorized.',
       parameters: planParameters,
       isConcurrencySafe: () => false,
       output: {
@@ -176,6 +192,7 @@ export function apply(ctx, input = {}) {
             reviewRequired: { type: 'boolean', required: true },
             goal: string,
             reviewer: { ...routeSchema, required: true },
+            maxRevisions: { type: 'number', required: true },
             tasks: { type: 'array', items: executionRowSchema, required: true },
             integration: { type: 'object', additionalProperties: false, properties: reviewFields },
             message: string,
