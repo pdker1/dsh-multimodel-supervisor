@@ -1,0 +1,39 @@
+# Demo only. Copy this entry into the current DSH profile's patch.
+# Replace every provider/model placeholder with your actual configured ID.
+- id: multimodel-supervisor
+  config:
+    leadProvider: gateway-a
+    leadModel: strong-model
+    workers:
+      - id: code
+        provider: gateway-a
+        model: small-code-model
+        capabilities: [coding, testing]
+        maxDifficulty: standard
+        priority: 10
+      - id: research
+        provider: gateway-b
+        model: small-general-model
+        capabilities: [research, documentation, analysis, general]
+        maxDifficulty: standard
+        priority: 20
+    # Omitting reviewerProvider/reviewerModel selects the same route as lead.
+    # Authorize every worker and the reviewer route in native DSH Subagent
+    # model selection before starting a fresh lead session.
+    maxTasks: 6
+    # Additional attempts per task after a valid, actionable revise verdict.
+    maxRevisions: 2
+    # Concurrency only for explicitly independent tasks with declared paths.
+    maxParallel: 2
+    # Pricing is opt-in; no rates inferred from model names. In the same
+    # currency, enter your provider's actual rate per million tokens.
+    pricingCurrency: USD
+    modelPrices: []
+    # Example structure only — fill in actual rates before enabling:
+    # modelPrices:
+    #   - provider: gateway-a
+    #     model: small-code-model
+    #     inputPerMillion: <actual rate>
+    #     outputPerMillion: <actual rate>
+    #     cacheReadPerMillion: <actual cache read rate, optional>
+    #     cacheWritePerMillion: <actual cache write rate, optional>

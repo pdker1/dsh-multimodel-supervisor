@@ -1,0 +1,24 @@
+{
+  "goal": "在专用临时演示工作区实现一个安全的整数加法函数，并整理用法",
+  "acceptance": "node --test 测试通过；add 仅接受安全整数且拒绝结果溢出；文档与实现一致；独立审核逐项给出真实验证证据",
+  "tasks": [
+    {
+      "title": "实现并测试安全整数加法",
+      "instruction": "仅在临时演示工作区新建 src/add.mjs 与 test/add.test.mjs。导出 add(a,b)，拒绝非安全整数输入或非安全整数结果；用 Node 内置 test 和 assert 测试正负数、零、非法输入、边界溢出。运行 node --test test/add.test.mjs 并在报告中记录实际命令与结果。不要读取或修改其他路径。",
+      "scope": "src/add.mjs, test/add.test.mjs",
+      "criteria": "函数与测试文件存在；正常输入结果正确；非法输入和超界结果均报错；测试实际通过，执行日志可检查",
+      "worker": "auto",
+      "taskType": "coding",
+      "difficulty": "standard"
+    },
+    {
+      "title": "编写使用文档",
+      "instruction": "读取已通过审核的 src/add.mjs 和 test/add.test.mjs，创建 docs/guide.md，记录 API、正常和非法输入示例及 node --test test/add.test.mjs 命令。不要改写代码或测试，不要编造实际执行结果。",
+      "scope": "docs/guide.md",
+      "criteria": "文档与实际 API、错误行为及测试命令一致；不存在未验证的宣称",
+      "worker": "auto",
+      "taskType": "documentation",
+      "difficulty": "simple"
+    }
+  ]
+}
