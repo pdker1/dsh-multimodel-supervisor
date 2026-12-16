@@ -4,8 +4,14 @@
   "description": "Supervisor for multi-model collaboration in DeepSeek Harness",
   "type": "module",
   "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./client": "./client/dashboard.js",
+    "./package.json": "./package.json"
+  },
   "files": [
     "src",
+    "client",
     "examples",
     "cordis.patch.yml",
     "README.md"
@@ -15,12 +21,16 @@
     "dsh": "0.2.2-rc.5"
   },
   "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": ["@deepseek-ai/dsh-client-ui-tool"]
+    },
     "bundle": {
       "patch": "./cordis.patch.yml"
     }
   },
   "scripts": {
-    "check": "node --check src/index.js && node --check src/plan.js && node --check src/execution.js && node --check src/review.js && node --check src/privacy.js && node --check src/schedule.js && node --check src/routing.js && node --check src/usage.js",
+    "check": "node --check src/index.js && node --check src/plan.js && node --check src/execution.js && node --check src/review.js && node --check src/privacy.js && node --check src/schedule.js && node --check src/routing.js && node --check src/usage.js && node --check src/dashboard.js && node --check client/dashboard.js",
     "test": "node --test"
   },
   "peerDependencies": {
@@ -29,12 +39,15 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.1.0",
-    "@deepseek-ai/dsh-session": "0.2.2-rc.5",
     "@deepseek-ai/dsh-llm": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-session": "0.2.2-rc.5",
     "@deepseek-ai/dsh-system-prompt": "0.2.2-rc.5",
     "@deepseek-ai/dsh-tool-executor-native": "0.2.2-rc.5",
     "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
-    "@deepseek-ai/schemastery": "~3.19.0"
+    "@deepseek-ai/schemastery": "~3.19.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "react-test-renderer": "18.3.1"
   },
   "keywords": [
     "dsh-plugin",

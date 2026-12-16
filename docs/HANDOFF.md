@@ -2,10 +2,12 @@
 
 ## 当前状态
 
-- 成员：pdker1；角色：F；当前步骤：F05c（原生子会话 Token 用量与配置价格估算，PR 已创建并核实）。
+- 成员：pdker1；角色：F；当前步骤：F05d（原生 Web 管理面板，PR 已创建并核实）。
 - 目标仓库：`pdker1/dsh-multimodel-supervisor`，目标分支 `main`。成员已明确将项目由初始团队仓库改为个人新仓库；原仓库与 SVG 项目只读。
 - 已完成：F01 [PR #1](https://github.com/pdker1/dsh-multimodel-supervisor/pull/1)、F02 [PR #2](https://github.com/pdker1/dsh-multimodel-supervisor/pull/2)、F03 [PR #3](https://github.com/pdker1/dsh-multimodel-supervisor/pull/3)、F04a [PR #4](https://github.com/pdker1/dsh-multimodel-supervisor/pull/4)、F04b [PR #5](https://github.com/pdker1/dsh-multimodel-supervisor/pull/5)、F05a [PR #6](https://github.com/pdker1/dsh-multimodel-supervisor/pull/6)、F05b [PR #7](https://github.com/pdker1/dsh-multimodel-supervisor/pull/7) 已创建并核实；F05c 通过 46 项测试。
-- 下一步：F05d 可视化管理，下一条 PR 最早北京时间 2026-12-10 17:34:23，创建前重新核实相关仓库及作者。
+- F05c [PR #8](https://github.com/pdker1/dsh-multimodel-supervisor/pull/8) 已创建并核实；F05d 通过 52 项测试。
+- F05d [PR #9](https://github.com/pdker1/dsh-multimodel-supervisor/pull/9) 已创建并核实。
+- 下一步：F05e 可复现安装卸载与最终验收；下一条 PR 最早北京时间 2026-12-10 17:54:52，创建前重新核实相关仓库及作者。
 
 ## F01 — 原生插件入口与最小调用
 
@@ -375,3 +377,45 @@ AI 检查：核对固定 SDK SessionEventMap、BlockAssembler、TokenUsage 分�
 - 本次 PR：[PR #8](https://github.com/pdker1/dsh-multimodel-supervisor/pull/8)，base `p2/f/05b-capability-routing`，head `p2/f/05c-usage-cost`；回读确认 10 项变更文件含 `docs/HANDOFF.md`。
 - 本次 GitHub createdAt：2026-12-10T09:14:23Z（北京时间 17:14:23）。
 - 下一次最早新 PR 时间：2026-12-10T09:34:23Z（北京时间 17:34:23）。F05c PR 核实成功后开始 F05d。
+
+## F05d — 原生 Web 管理面板
+
+### Git 与范围
+
+- 分支：`p2/f/05d-supervisor-dashboard`；阶梯 base：`p2/f/05c-usage-cost`；最终目标：`main`。
+- 基线 SHA：`be00a4fbbfae405c4acdc5a49863517beb982e12`（F05c PR #8 已核实最新提交，本地具有相同真实远端 Git 对象）。
+- 实现 SHA（GitHub）：`5296186d2703b60ec48bbc845cad1f9ee30469cd`。
+- 本地实现 SHA：`bd155af92775b03fb37aa5e9d6df691274014e17`；实现树 `15cffd97c82f1cd810ee4f9ca95ef0018ffb9d60` 与 GitHub 完全一致。
+- 依赖：[F05c PR #8](https://github.com/pdker1/dsh-multimodel-supervisor/pull/8)，阶梯 PR，不直推 main、不合并、不发布。
+- 文件：`src/dashboard.js`、`src/index.js`、`client/dashboard.js`、`package.json`、`package-lock.json`、`test/dashboard.test.js`、`test/usage.test.js`、`README.md`、`docs/HANDOFF.md`。
+
+### 功能与边界
+
+- `multimodel_dashboard` 是无参数、无模型调用、无文件写入的只读查询；沿用原生执行依赖范围。每个 live Session 的 WeakMap 仅记最近一次 meter、计划和最终投影，不跨会话、不扫描历史、不保存完整报告。运行中、异常、取消返回保守的未确认或未启动状态。已启动不等于已通过；任务通过数分母为全计划数。
+- `src/dashboard.js` 投影版本 1 的角色、任务、尝试、审核结论、成本覆盖等必要字段；单任务最多 6 轮、至多 12 任务、每次最多两条问题和证据（各最多 150 字符，保留原条数）。省略原目标、指令、完整报告、工具参数；常见凭据样式文本脱敏，不是完整 DLP。
+- 四个原工具以及新 dashboard 的 `presentCall` / `output.presentationMeta` / `presentResult` 以原生 SDK 保存精简展示数据，原 canonical 数据不变。Web 历史回放使用原生 `block.meta`，旧记录、未知版本、异常数据或调用失败使用明确提示及原生 inspect，非 Web 使用文本展示。
+- 真实 0.2.2-rc.5 包契约已核对：`@deepseek-ai/dsh-client-ui-tool` 的 `src/client/contract/slots.ts`、`apply.ts`、`todo-row.tsx` 原生 keyed `tool.call.toolview`（phase、block、toolName、inspect）及 `@deepseek-ai/dsh-tools` 的 `ToolResult.meta`、`output.presentationMeta`；`dsh.client` 声明 Web 平台与 UI 工具依赖，`./client` lazy CJS factory 由宿主注入 React。无额外 Web 服务、网络、写权限或直接控制模型的 UI 操作。
+- 角色页显示配置与限制；任务页按批次、状态筛选，查看路由、范围、轮次、审查与整体验收；用量页按模型、角色、任务分组显示已报告 Token、估算费用和覆盖。未知用量/费用不假造零；仍由 DSH profile、原生会话、权限和取消操作进行实际控制。
+
+### 测试与证据
+
+| 检查 | 实际命令或方法 | 结果 |
+| --- | --- | --- |
+| 语法 | Node v24.23.0 分别 `--check src/*.js client/*.js` | 10 个 JS 文件通过 |
+| 全回归 | Node 24 `--test` | **52 项通过，0 失败**，新增 6 项；真实 React SSR 与 test renderer 检查五个 keyed 卡片、选项卡、任务筛选、用量分组、原生 inspect、错误回退及无效记录 |
+| 原生 SDK | `test/dashboard.test.js`、`test/usage.test.js` | 真实 `ctx.tools.execute` 生成 canonical 和 meta，真实 SessionStore 事件测试当前运行、取消、成功、会话隔离，SDK schema 通过 |
+| 浏览器预览 | Edge headless，真实 client/dashboard.js + React 18 UMD、明确标记合成投影 | 820×830 桌面任务/审核详情、用量界面与 336px 容器窄屏验证；DOM `data-layout="fits"`；Chrome headless 在本机崩溃，改用 Edge 成功。是独立预览而非完整宿主界面。 |
+| 依赖 | `npm ci --dry-run --offline --ignore-scripts` | 通过；系统 Node22 npm 引擎警告，实际执行测试采用 Node24 |
+| 打包 | `npm pack --offline --dry-run --ignore-scripts --json` | 通过，14 个文件含 `client/dashboard.js`、`src/dashboard.js`，React 测试依赖不会打包 |
+| Git | `git diff --cached --check` | 通过 |
+| 真实 DSH Web 宿主及模型 API | 待 F05e | 未宣称完整客户端集成、实际模型联网或真实收费已通过 |
+
+AI 检查：核对 pinned SDK 元数据和原生客户端槽契约、状态与数量边界、取消及未知值、凭据文本防护、模型原始输出与展示层隔离、React 卡片的实际渲染和交互。修正窄屏预览验证的浏览器窗口最小宽度问题，并对异常角色类型加入校验。人工确认待办：阅读实现及 README，运行 Node24 回归，在真实 DSH Web 宿主安装本插件、验证原生卡片、刷新历史回放、加载/卸载与实际授权模型的执行/审核演示。
+
+### PR 纪律
+
+- 前一 PR [#8](https://github.com/pdker1/dsh-multimodel-supervisor/pull/8) 的真实创建时间：2026-12-10T09:14:23Z（北京时间 17:14:23）。
+- F05d 最早创建 PR 时间：2026-12-10T09:34:23Z（北京时间 17:34:23）；创建前重新核查三仓库本人全部状态 PR、作者、真实创建时间、base/head 和无重复条件。待时间到达后创建核实，未完成前不开始 F05e。
+- 本次 PR：[PR #9](https://github.com/pdker1/dsh-multimodel-supervisor/pull/9)，base `p2/f/05c-usage-cost`，head `p2/f/05d-supervisor-dashboard`；回读确认 9 项变更文件含 `docs/HANDOFF.md`。
+- 本次 GitHub createdAt：2026-12-10T09:34:52Z（北京时间 17:34:52）。
+- 下一次最早新 PR 时间：2026-12-10T09:54:52Z（北京时间 17:54:52）；F05d PR 核实成功后开始 F05e。
