@@ -25,3 +25,15 @@
     maxRevisions: 2
     # Concurrency only for explicitly independent tasks with declared paths.
     maxParallel: 2
+    # Pricing is opt-in; no rates inferred from model names. In the same
+    # currency, enter your provider's actual rate per million tokens.
+    pricingCurrency: USD
+    modelPrices: []
+    # Example structure only — fill in actual rates before enabling:
+    # modelPrices:
+    #   - provider: gateway-a
+    #     model: small-code-model
+    #     inputPerMillion: <actual rate>
+    #     outputPerMillion: <actual rate>
+    #     cacheReadPerMillion: <actual cache read rate, optional>
+    #     cacheWritePerMillion: <actual cache write rate, optional>
