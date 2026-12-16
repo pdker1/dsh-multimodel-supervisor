@@ -20,7 +20,7 @@
     }
   },
   "scripts": {
-    "check": "node --check src/index.js && node --check src/plan.js && node --check src/execution.js && node --check src/review.js && node --check src/privacy.js && node --check src/schedule.js",
+    "check": "node --check src/index.js && node --check src/plan.js && node --check src/execution.js && node --check src/review.js && node --check src/privacy.js && node --check src/schedule.js && node --check src/routing.js",
     "test": "node --test"
   },
   "peerDependencies": {

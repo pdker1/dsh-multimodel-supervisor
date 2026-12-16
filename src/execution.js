@@ -118,6 +118,7 @@ function promptFor(plan, task, handoffs, feedback) {
     goal: plan.goal,
     overallAcceptance: plan.acceptance,
     task: { id: task.id, title: task.title, instruction: task.instruction, scope: task.scope, criteria: task.criteria,
+      ...(task.routing.taskType ? { taskType: task.routing.taskType, difficulty: task.routing.difficulty } : {}),
       ...(task.parallelGroup ? { parallelGroup: task.parallelGroup, readPaths: task.readPaths, writePaths: task.writePaths } : {}) },
     previousHandoffs: handoffs,
     ...(feedback ? { revisionFeedback: feedback } : {}),
@@ -288,7 +289,8 @@ export async function executePlan(ctx, parent, plan, signal) {
     signal.throwIfAborted()
     const tasks = batch.taskIds.map(id => taskById.get(id))
     const rows = tasks.map(task => ({
-      id: task.id, title: task.title, worker: { ...task.worker }, batchId: batch.id, status: 'blocked', attempts: [],
+      id: task.id, title: task.title, worker: { ...task.worker }, routing: { ...task.routing },
+      batchId: batch.id, status: 'blocked', attempts: [],
     }))
     result.tasks.push(...rows)
     const preceding = [...handoffs]
