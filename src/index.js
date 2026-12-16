@@ -60,15 +60,27 @@ const reportSchema = {
     summary: string, deliverables: textArray, verification: textArray, blockers: textArray,
   },
 }
+const reviewSchema = {
+  type: 'object', additionalProperties: false,
+  properties: {
+    decision: { ...string, enum: ['approved', 'revise', 'blocked'] },
+    summary: string, issues: textArray, evidence: textArray,
+  },
+}
+const reviewFields = {
+  reviewSessionId: { type: 'string' },
+  review: reviewSchema,
+  failure: { type: 'string' },
+}
 const executionRowSchema = {
   type: 'object', additionalProperties: false,
   properties: {
     id: string, title: string,
     worker: { ...workerSchema, required: true },
-    status: { ...string, enum: ['executed', 'blocked'] },
+    status: { ...string, enum: ['approved', 'blocked'] },
     sessionId: { type: 'string' },
     report: reportSchema,
-    failure: { type: 'string' },
+    ...reviewFields,
   },
 }
 
@@ -153,17 +165,19 @@ export function apply(ctx, input = {}) {
     const busy = new Set()
     scope.tools.register(defineTool({
       name: 'multimodel_execute',
-      description: 'Execute an explicitly requested multi-model plan using the configured lead and authorized native spawn workers. Check multimodel_status, preview the plan first, then provide the same goal, acceptance and ordered tasks. Workers may modify files within existing DSH permissions. Only the root lead may execute. Each child returns a structured handoff and executes serially; blocked work stops later tasks. Reports are not independently reviewed; never claim acceptance based only on execution. Respect plan mode and do not start implementation when only planning is authorized.',
+      description: 'Execute an explicitly requested multi-model plan using the configured lead, authorized native spawn workers and independent strong-model reviewer. Check multimodel_status, preview the plan first, then pass the same goal, acceptance and ordered tasks. Workers may modify files within existing DSH permissions. Only the root lead may execute. Every task must have an evidence-based independent review before later tasks start; a separate final audit checks the combined result. status=approved means all review gates passed; needs_lead means incomplete or rejected work and the lead must inspect/resolve the issues. No automatic rework yet. Respect plan mode and do not start implementation when only planning is authorized.',
       parameters: planParameters,
       isConcurrencySafe: () => false,
       output: {
         schema: {
           type: 'object', additionalProperties: false,
           properties: {
-            status: { ...string, enum: ['executed', 'needs_lead'] },
-            reviewRequired: { type: 'boolean', required: true, const: true },
+            status: { ...string, enum: ['approved', 'needs_lead'] },
+            reviewRequired: { type: 'boolean', required: true },
             goal: string,
+            reviewer: { ...routeSchema, required: true },
             tasks: { type: 'array', items: executionRowSchema, required: true },
+            integration: { type: 'object', additionalProperties: false, properties: reviewFields },
             message: string,
           },
         },

@@ -1,7 +1,9 @@
 /**
- * F03 native delegation and handoff, pinned to DSH 0.2.2-rc.5.
- * Reports remain unreviewed. F04 owns independent approval and revision.
+ * Native delegation and mandatory independent review, pinned to DSH
+ * 0.2.2-rc.5. F04a stops on failed review; automatic revision is F04b.
  */
+
+import { REVIEW_REPORT_SCHEMA, normalizeReview, taskReviewPrompt, integrationReviewPrompt } from './review.js'
 
 export const WORK_REPORT_SCHEMA = {
   type: 'object',
@@ -28,14 +30,14 @@ const isTextList = value => Array.isArray(value) && value.every(isText)
  * model-supplied provider/model route. The deprecated public stateOf reader
  * is the available read seam for this exact pinned release.
  */
-function assertSessionRoutes(ctx, parent, tasks) {
+function assertSessionRoutes(ctx, parent, requiredRoutes) {
   const routes = ctx.sessionProjections.stateOf(parent.session, 'subagentModelSelectionPolicy')
   if (!Array.isArray(routes) || !routes.length) {
-    throw new Error('Enable native subagent model selection, authorize the worker routes, and start a new DSH session.')
+    throw new Error('Enable native subagent model selection, authorize the worker and reviewer routes, and start a new DSH session.')
   }
-  for (const task of tasks) {
-    if (!routes.some(route => sameRoute(route, task.worker))) {
-      throw new Error(`Worker ${task.worker.id} is not authorized by this DSH session. Update Subagent model settings and start a new session.`)
+  for (const required of requiredRoutes) {
+    if (!routes.some(route => sameRoute(route, required))) {
+      throw new Error(`Model role ${required.id} is not authorized by this DSH session. Update Subagent model settings and start a new session.`)
     }
   }
 }
@@ -50,10 +52,11 @@ function assertBackend(ctx, parent) {
   }
   const provider = ctx.subagents.getProvider('spawn')
   if (typeof provider?.prepareContinuable !== 'function'
+    || provider.inheritsParentContext !== false
     || !provider.capabilities?.agentOptions
     || !provider.capabilities?.outputSchema
     || !provider.capabilities?.depthLimit) {
-    throw new Error('Enable the native in-process spawn backend with model overrides and structured output.')
+    throw new Error('Enable the native in-process spawn backend with fresh context, model overrides and structured output.')
   }
 }
 
@@ -65,14 +68,15 @@ export async function preflightExecution(ctx, parent, plan, signal) {
   if (!sameRoute(current, plan.lead)) {
     throw new Error('The calling conversation must use the configured lead provider/model.')
   }
-  assertSessionRoutes(ctx, parent, plan.tasks)
+  const routes = [...plan.tasks.map(task => task.worker), { id: 'reviewer', ...plan.reviewer }]
+  assertSessionRoutes(ctx, parent, routes)
   const seen = new Set()
-  for (const { worker } of plan.tasks) {
-    const key = JSON.stringify([worker.provider, worker.model])
+  for (const route of routes) {
+    const key = JSON.stringify([route.provider, route.model])
     if (seen.has(key)) continue
     seen.add(key)
     // Same model route validation API used by the native tool in this release.
-    await ctx.llm.resolveCallConfig({ provider: worker.provider, model: worker.model }, signal)
+    await ctx.llm.resolveCallConfig({ provider: route.provider, model: route.model }, signal)
     signal.throwIfAborted()
   }
 }
@@ -108,25 +112,25 @@ function promptFor(plan, task, handoffs) {
 }
 
 /** One managed DSH activation. Use caller delivery and release its exact handle. */
-async function runNativeWorker(ctx, parent, task, prompt, signal) {
+async function runNativeRole(ctx, parent, route, label, prompt, outputSchema, signal) {
   assertBackend(ctx, parent)
-  assertSessionRoutes(ctx, parent, [task])
+  assertSessionRoutes(ctx, parent, [route])
   signal.throwIfAborted()
   const activation = await ctx.subagents.startActivation({
     provider: 'spawn',
-    label: `${task.id}: ${task.title}`.slice(0, 120),
+    label: label.slice(0, 120),
     prompt: [{ type: 'text', text: prompt }],
     parent,
     signal,
     delivery: 'caller',
     maxDepth: 1,
     agentOptions: {
-      provider: task.worker.provider,
-      model: task.worker.model,
-      // Unspecified reasoning effort follows the worker's model default.
+      provider: route.provider,
+      model: route.model,
+      // Unspecified reasoning effort follows the selected model default.
       reasoningEffort: undefined,
     },
-    outputSchema: WORK_REPORT_SCHEMA,
+    outputSchema,
   })
   try {
     const result = await activation.result
@@ -137,16 +141,40 @@ async function runNativeWorker(ctx, parent, task, prompt, signal) {
   }
 }
 
+async function reviewCandidate(ctx, parent, route, label, prompt, signal) {
+  if (prompt.length > MAX_PROMPT_CHARS) {
+    return { failure: 'Review context exceeds the limit; the candidate remains unapproved.' }
+  }
+  let child
+  try {
+    child = await runNativeRole(ctx, parent, route, label, prompt, REVIEW_REPORT_SCHEMA, signal)
+  } catch (error) {
+    signal.throwIfAborted()
+    if (error?.name === 'AbortError') throw error
+    return { failure: 'Independent reviewer activation or cleanup failed.' }
+  }
+  signal.throwIfAborted()
+  const record = { reviewSessionId: child.sessionId }
+  if (child.stopReason !== 'completed') {
+    return { ...record, failure: `Reviewer stopped before completing: ${child.stopReason}` }
+  }
+  const review = normalizeReview(child.structured)
+  if (!review) return { ...record, failure: 'Reviewer verdict was missing, contradictory, invalid or lacked approval evidence.' }
+  return { ...record, review }
+}
+
 export async function executePlan(ctx, parent, plan, signal) {
   await preflightExecution(ctx, parent, plan, signal)
   const result = {
     status: 'needs_lead',
     reviewRequired: true,
     goal: plan.goal,
+    reviewer: { ...plan.reviewer },
     tasks: [],
     message: '',
   }
   const handoffs = []
+  const reviewer = { id: 'reviewer', ...plan.reviewer }
 
   for (const task of plan.tasks) {
     signal.throwIfAborted()
@@ -159,7 +187,7 @@ export async function executePlan(ctx, parent, plan, signal) {
     }
     let child
     try {
-      child = await runNativeWorker(ctx, parent, task, prompt, signal)
+      child = await runNativeRole(ctx, parent, task.worker, `Work ${task.id}: ${task.title}`, prompt, WORK_REPORT_SCHEMA, signal)
     } catch (error) {
       signal.throwIfAborted()
       if (error?.name === 'AbortError') throw error
@@ -179,19 +207,43 @@ export async function executePlan(ctx, parent, plan, signal) {
       break
     }
     row.report = report
+
+    // A fresh reviewer activation is mandatory for every valid candidate.
+    const judgement = await reviewCandidate(
+      ctx, parent, reviewer, `Review ${task.id}: ${task.title}`,
+      taskReviewPrompt(plan, task, report, handoffs), signal,
+    )
+    Object.assign(row, judgement)
+    if (judgement.failure) break
     if (report.blockers.length) {
-      row.failure = 'Worker reported unresolved blockers; remaining tasks were not started.'
+      row.failure = 'Worker reported unresolved blockers; this task cannot be approved.'
       break
     }
-    row.status = 'executed'
-    handoffs.push({ taskId: task.id, title: task.title, report })
+    if (judgement.review.decision !== 'approved') {
+      row.failure = 'Independent reviewer did not approve; return issues to the lead.'
+      break
+    }
+    row.status = 'approved'
+    handoffs.push({ taskId: task.id, title: task.title, report, review: judgement.review })
   }
 
-  if (result.tasks.length === plan.tasks.length && result.tasks.every(task => task.status === 'executed')) {
-    result.status = 'executed'
-    result.message = 'All workers completed and returned reports. Independent review is still required; do not treat this as acceptance.'
-  } else {
-    result.message = 'Execution stopped with incomplete or blocked work. Lead must inspect the partial workspace and resolve the issues.'
+  if (result.tasks.length !== plan.tasks.length || !result.tasks.every(task => task.status === 'approved')) {
+    result.message = 'Execution or independent task review stopped. Lead must inspect the partial workspace and resolve the reported issues.'
+    return result
   }
+
+  // Even a one-task plan receives a separate check against the whole goal.
+  const integration = await reviewCandidate(
+    ctx, parent, reviewer, 'Final integration review',
+    integrationReviewPrompt(plan, handoffs), signal,
+  )
+  result.integration = integration
+  if (integration.failure || integration.review.decision !== 'approved') {
+    result.message = 'Final integration review did not approve the combined result. Lead must resolve the reported issues.'
+    return result
+  }
+  result.status = 'approved'
+  result.reviewRequired = false
+  result.message = 'Every task and the final integration audit received evidence-based model approval. Lead should report the results and evidence.'
   return result
 }

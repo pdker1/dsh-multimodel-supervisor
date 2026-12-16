@@ -12,4 +12,6 @@
         provider: gateway-b
         model: small-general-model
     # Omitting reviewerProvider/reviewerModel selects the same route as lead.
+    # Authorize every worker and the reviewer route in native DSH Subagent
+    # model selection before starting a fresh lead session.
     maxTasks: 6
